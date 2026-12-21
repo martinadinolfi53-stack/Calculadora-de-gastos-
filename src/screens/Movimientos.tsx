@@ -1,11 +1,16 @@
 import { useState } from 'react';
-import { ArrowLeftRight, ReceiptText, Search } from 'lucide-react';
+import { ArrowLeftRight, ReceiptText, Search, SearchX } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, Field, TopBar } from '../components/ui';
+import { ListaMovimientos, porId } from '../components/movimientos';
+import { useDatosPerfilActivo } from '../db/consultas';
 import { formatMoney } from '../lib/money';
+import type { Periodo } from '../lib/dates';
+import { todayISO } from '../lib/dates';
+import { filtrarMovimientos, netoPorMoneda } from '../lib/saldos';
+import type { Filtros } from '../lib/saldos';
 
-type Tipo = 'todos' | 'gastos' | 'ingresos' | 'transferencias';
-type Periodo = 'mes' | 'mes-anterior' | 'tres-meses' | 'anio' | 'rango';
+type Tipo = Filtros['tipo'];
 
 const TIPOS: { value: Tipo; label: string }[] = [
   { value: 'todos', label: 'Todos' },
@@ -24,15 +29,26 @@ const PERIODOS: { value: Periodo; label: string }[] = [
 
 export function Movimientos() {
   const { open } = useSheets();
+  const datos = useDatosPerfilActivo();
   const [texto, setTexto] = useState('');
   const [tipo, setTipo] = useState<Tipo>('todos');
   const [periodo, setPeriodo] = useState<Periodo>('mes');
   const [desde, setDesde] = useState('');
   const [hasta, setHasta] = useState('');
 
-  // Los movimientos se guardan desde la Fase 3; hoy la lista filtrada siempre está vacía.
-  const resultados: never[] = [];
-  const total = 0;
+  const cuentas = porId(datos?.cuentas);
+  const categorias = porId(datos?.categorias);
+  const todos = datos?.movimientos ?? [];
+  // Los filtros se combinan: tipo + período + texto a la vez.
+  const resultados = filtrarMovimientos(todos, { texto, tipo, periodo, desde, hasta }, todayISO(), (m) => [
+    cuentas.get(m.cuentaId)?.nombre ?? '',
+    (m.categoriaId && categorias.get(m.categoriaId)?.nombre) || '',
+  ]);
+  const netos = netoPorMoneda(resultados, (m) => cuentas.get(m.cuentaId)?.moneda ?? 'UYU');
+  const total =
+    netos.size === 0
+      ? formatMoney(0)
+      : [...netos.entries()].map(([moneda, cents]) => `${cents > 0 ? '+' : cents < 0 ? '−' : ''}${formatMoney(Math.abs(cents), moneda)}`).join(' · ');
 
   return (
     <>
@@ -91,20 +107,36 @@ export function Movimientos() {
         </Field>
 
         <div className="totals num" aria-live="polite">
-          <span>{resultados.length} movimientos</span>
-          <span>Total {formatMoney(total)}</span>
+          <span>
+            {resultados.length} {resultados.length === 1 ? 'movimiento' : 'movimientos'}
+          </span>
+          <span>Total {total}</span>
         </div>
 
-        <EmptyState
-          icon={ReceiptText}
-          title="No hay movimientos"
-          text="Todavía no registraste gastos ni ingresos. Cuando lo hagas, los vas a poder buscar y filtrar acá."
-          action={
-            <button type="button" className="btn" onClick={() => open('gasto')}>
-              Registrar un gasto
-            </button>
-          }
-        />
+        {resultados.length > 0 ? (
+          <ListaMovimientos movimientos={resultados} cuentas={cuentas} categorias={categorias} />
+        ) : todos.length === 0 ? (
+          <EmptyState
+            icon={ReceiptText}
+            title="No hay movimientos"
+            text="Todavía no registraste gastos ni ingresos. Cuando lo hagas, los vas a poder buscar y filtrar acá."
+            action={
+              <button type="button" className="btn" onClick={() => open('gasto')}>
+                Registrar un gasto
+              </button>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={SearchX}
+            title="Nada con estos filtros"
+            text={
+              tipo === 'transferencias'
+                ? 'Las transferencias se registran a partir de una próxima entrega.'
+                : 'Probá con otro período o con otra palabra.'
+            }
+          />
+        )}
       </div>
     </>
   );

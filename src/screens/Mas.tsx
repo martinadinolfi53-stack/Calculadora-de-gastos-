@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ChartColumn, DatabaseBackup, Layers, Palette, ShieldCheck, Tags, Users } from 'lucide-react';
+import { ChartColumn, ChevronRight, DatabaseBackup, Layers, Palette, Plus, ShieldCheck, Tags, Users } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, Notice, RowLink, Section, Segmented, TopBar } from '../components/ui';
 import { applyThemePref, getThemePref } from '../lib/theme';
 import type { ThemePref } from '../lib/theme';
+import { iconoDePerfil } from '../components/perfil-visual';
+import { useDatosPerfilActivo, usePerfilActivo, usePerfiles } from '../db/consultas';
 
 export function Mas() {
   return (
@@ -30,6 +32,8 @@ type Periodo = 'mes' | 'tres-meses' | 'anio';
 
 export function Estadisticas() {
   const [periodo, setPeriodo] = useState<Periodo>('mes');
+  const datos = useDatosPerfilActivo();
+  const hayMovimientos = Boolean(datos && datos.movimientos.length > 0);
   return (
     <>
       <TopBar title="Estadísticas" back="/mas" />
@@ -46,8 +50,12 @@ export function Estadisticas() {
         />
         <EmptyState
           icon={ChartColumn}
-          title="Sin datos para graficar"
-          text="Con tus primeros movimientos vas a ver gastos por categoría, ingresos contra gastos y la evolución del saldo."
+          title={hayMovimientos ? 'Los gráficos llegan pronto' : 'Sin datos para graficar'}
+          text={
+            hayMovimientos
+              ? 'Tus movimientos ya están guardados. Los gráficos de gastos por categoría, ingresos contra gastos y evolución del saldo llegan en la Fase 5.'
+              : 'Con tus primeros movimientos vas a ver gastos por categoría, ingresos contra gastos y la evolución del saldo.'
+          }
         />
       </div>
     </>
@@ -56,57 +64,142 @@ export function Estadisticas() {
 
 export function Consolidado() {
   const { open } = useSheets();
+  const perfiles = usePerfiles();
   return (
     <>
       <TopBar title="Resumen consolidado" back="/mas" />
-      <EmptyState
-        icon={Layers}
-        title="Todavía no hay perfiles"
-        text="Acá vas a ver todos tus perfiles juntos, separando tu plata personal de la de cada negocio, sin contar dos veces lo que pasa de uno a otro."
-        action={
-          <button type="button" className="btn" onClick={() => open('perfil')}>
-            Crear perfil
-          </button>
-        }
-      />
+      {perfiles && perfiles.length > 0 ? (
+        <EmptyState
+          icon={Layers}
+          title="Llega en la Fase 6"
+          text="Acá vas a ver todos tus perfiles juntos, separando tu plata personal de la de cada negocio, sin contar dos veces lo que pasa de uno a otro."
+        />
+      ) : (
+        <EmptyState
+          icon={Layers}
+          title="Todavía no hay perfiles"
+          text="Acá vas a ver todos tus perfiles juntos, separando tu plata personal de la de cada negocio, sin contar dos veces lo que pasa de uno a otro."
+          action={
+            <button type="button" className="btn" onClick={() => open('perfil')}>
+              Crear perfil
+            </button>
+          }
+        />
+      )}
     </>
   );
 }
 
 export function Perfiles() {
   const { open } = useSheets();
+  const perfiles = usePerfiles();
+  const activo = usePerfilActivo();
   return (
     <>
-      <TopBar title="Perfiles" back="/mas" />
-      <EmptyState
-        icon={Users}
-        title="Creá tu primer perfil"
-        text="Un perfil para tus finanzas personales y uno por cada negocio, como KND Burger. Cada uno tiene sus propias cuentas y movimientos."
-        action={
-          <button type="button" className="btn btn-primary" onClick={() => open('perfil')}>
-            Nuevo perfil
-          </button>
+      <TopBar
+        title="Perfiles"
+        back="/mas"
+        actions={
+          perfiles && perfiles.length > 0 ? (
+            <button type="button" className="btn icon-btn glass-thin" onClick={() => open('perfil')} aria-label="Nuevo perfil">
+              <Plus size={20} />
+            </button>
+          ) : undefined
         }
       />
+      {perfiles && perfiles.length > 0 ? (
+        <>
+          <div className="list glass">
+            {perfiles.map((p) => {
+              const Icon = iconoDePerfil(p.icono);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="row"
+                  onClick={() => open('perfil', p.id)}
+                  aria-label={`${p.nombre}. Editar perfil`}
+                >
+                  <span className="profile-dot" style={{ background: `hsl(${p.color} 78% 50%)` }} aria-hidden="true">
+                    <Icon size={16} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{p.nombre}</span>
+                    <br />
+                    <span className="row-sub">
+                      {p.tipo === 'personal' ? 'Personal' : 'Negocio'}
+                      {p.id === activo?.id ? ' · activo' : ''}
+                    </span>
+                  </span>
+                  <ChevronRight size={18} className="chev" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+          <p className="hint" style={{ margin: '12px 4px 0' }}>
+            Para cambiar de perfil tocá la píldora de arriba a la izquierda.
+          </p>
+        </>
+      ) : perfiles ? (
+        <EmptyState
+          icon={Users}
+          title="Creá tu primer perfil"
+          text="Un perfil para tus finanzas personales y uno por cada negocio, como KND Burger. Cada uno tiene sus propias cuentas y movimientos."
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => open('perfil')}>
+              Nuevo perfil
+            </button>
+          }
+        />
+      ) : null}
     </>
   );
 }
 
 export function Categorias() {
   const { open } = useSheets();
+  const datos = useDatosPerfilActivo();
+  if (!datos) return <TopBar title="Categorías" back="/mas" />;
+  const grupos = [
+    { clase: 'gasto', titulo: 'De gastos' },
+    { clase: 'ingreso', titulo: 'De ingresos' },
+  ] as const;
   return (
     <>
       <TopBar title="Categorías" back="/mas" />
-      <EmptyState
-        icon={Tags}
-        title="Sin categorías"
-        text="Cada perfil arranca con categorías básicas (Supermercado, Servicios, Transporte, Sueldo…) que después podés editar."
-        action={
-          <button type="button" className="btn" onClick={() => open('perfil')}>
-            Crear perfil
-          </button>
-        }
-      />
+      {datos.perfil ? (
+        <>
+          {grupos.map(({ clase, titulo }) => (
+            <Section key={clase} title={titulo}>
+              <div className="list glass">
+                {datos.categorias
+                  .filter((c) => c.clase === clase)
+                  .map((c) => (
+                    <div key={c.id} className="row">
+                      <span className="row-body">
+                        <span className="row-title">{c.nombre}</span>
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </Section>
+          ))}
+          <p className="hint" style={{ margin: '12px 4px 0' }}>
+            Son las categorías de {datos.perfil.nombre}. Crear, renombrar y archivar categorías llega en una próxima entrega.
+          </p>
+        </>
+      ) : (
+        <EmptyState
+          icon={Tags}
+          title="Sin categorías"
+          text="Cada perfil arranca con categorías básicas (Supermercado, Servicios, Transporte, Sueldo…) que después podés editar."
+          action={
+            <button type="button" className="btn" onClick={() => open('perfil')}>
+              Crear perfil
+            </button>
+          }
+        />
+      )}
     </>
   );
 }
