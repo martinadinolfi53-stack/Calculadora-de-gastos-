@@ -10,10 +10,14 @@ import type {
   ClaseMovimiento,
   Cuenta,
   Perfil,
+  Programado,
   Registro,
   TipoCuenta,
   TipoPerfil,
+  Vencimiento,
 } from './tipos';
+import type { Frecuencia, Periodicidad, Unidad } from '../lib/recurrencias';
+import { frecuenciaDe, siguienteDespues } from '../lib/recurrencias';
 import type { Currency } from '../lib/money';
 import { isValidISODate, todayISO } from '../lib/dates';
 
@@ -213,24 +217,286 @@ export async function editarMovimiento(id: string, datos: DatosMovimiento, db: B
   });
 }
 
-/** Borrado lógico: el movimiento deja de contar pero se conserva, y se puede deshacer. */
+/**
+ * Borrado lógico: el movimiento deja de contar pero se conserva, y se puede deshacer.
+ * Si era el pago de un gasto fijo, ese vencimiento vuelve a quedar pendiente.
+ */
 export async function borrarMovimiento(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
   const ahora = new Date().toISOString();
-  await db.transaction('rw', db.movimientos, async () => {
+  await db.transaction('rw', db.movimientos, db.vencimientos, async () => {
     const actual = await db.movimientos.get(id);
     if (!actual || actual.borrado) return; // Ya estaba borrado: tocar dos veces no hace nada.
     await db.movimientos.update(id, { borrado: ahora, modificado: ahora });
+    if (actual.vencimientoId) {
+      const venc = await db.vencimientos.get(actual.vencimientoId);
+      if (venc && venc.movimientoId === id) {
+        await db.vencimientos.update(venc.id, { estado: 'pendiente', movimientoId: null, modificado: ahora });
+      }
+    }
   });
 }
 
 export async function deshacerBorrado(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
-  await db.transaction('rw', db.movimientos, async () => {
+  const ahora = new Date().toISOString();
+  await db.transaction('rw', db.movimientos, db.vencimientos, async () => {
     const actual = await db.movimientos.get(id);
     if (!actual || !actual.borrado) return;
-    await db.movimientos.update(id, { borrado: null, modificado: new Date().toISOString() });
+    if (actual.vencimientoId) {
+      const venc = await db.vencimientos.get(actual.vencimientoId);
+      // Si mientras tanto ese vencimiento se pagó con otro movimiento, recuperarlo lo contaría dos veces.
+      if (venc && venc.estado !== 'pendiente') {
+        throw new ErrorDeDatos('No se puede deshacer: ese vencimiento ya figura pagado con otro movimiento.');
+      }
+      if (venc) await db.vencimientos.update(venc.id, { estado: 'pagado', movimientoId: id, modificado: ahora });
+    }
+    await db.movimientos.update(id, { borrado: null, modificado: ahora });
   });
 }
 
 export async function ultimaCuenta(perfilId: string, db: BaseFinanzas = dbPorDefecto): Promise<string | undefined> {
   return (await db.config.get(claveUltimaCuenta(perfilId)))?.valor;
+}
+
+/* ---------- Gastos fijos e ingresos recurrentes ---------- */
+
+export type DatosProgramado = {
+  sentido: ClaseMovimiento;
+  nombre: string;
+  importe: number;
+  cuentaId: string;
+  categoriaId: string | null;
+  periodicidad: Periodicidad;
+  /** Solo para la periodicidad personalizada. */
+  cada?: number;
+  unidad?: Unidad;
+  /** AAAA-MM-DD del próximo vencimiento. */
+  proximo: string;
+  observaciones?: string;
+};
+
+async function validarProgramado(db: BaseFinanzas, perfilId: string, datos: DatosProgramado) {
+  if (datos.sentido !== 'gasto' && datos.sentido !== 'ingreso') throw new ErrorDeDatos('Tipo desconocido.');
+  let personalizada: Frecuencia | undefined;
+  if (datos.periodicidad === 'personalizado') {
+    const cada = datos.cada ?? 0;
+    if (!Number.isInteger(cada) || cada < 1 || cada > 366) throw new ErrorDeDatos('Revisá cada cuánto se repite.');
+    if (datos.unidad !== 'dias' && datos.unidad !== 'semanas' && datos.unidad !== 'meses') {
+      throw new ErrorDeDatos('Elegí días, semanas o meses.');
+    }
+    personalizada = { cada, unidad: datos.unidad };
+  }
+  const frecuencia = frecuenciaDe(datos.periodicidad, personalizada);
+  if (!frecuencia) throw new ErrorDeDatos('Elegí la periodicidad.');
+  const cuenta = await db.cuentas.get(datos.cuentaId);
+  if (!cuenta || cuenta.borrado || cuenta.perfilId !== perfilId) throw new ErrorDeDatos('Elegí una cuenta de este perfil.');
+  if (datos.categoriaId !== null) {
+    const categoria = await db.categorias.get(datos.categoriaId);
+    if (!categoria || categoria.borrado || categoria.perfilId !== perfilId || categoria.clase !== datos.sentido) {
+      throw new ErrorDeDatos('Elegí una categoría de este perfil.');
+    }
+  }
+  return {
+    sentido: datos.sentido,
+    nombre: texto(datos.nombre, 'el nombre', true),
+    importe: importePositivo(datos.importe),
+    cuentaId: datos.cuentaId,
+    categoriaId: datos.categoriaId,
+    periodicidad: datos.periodicidad,
+    frecuencia,
+    observaciones: texto(datos.observaciones, 'las observaciones'),
+    proximo: fecha(datos.proximo),
+  };
+}
+
+const TOPE_GENERADOS = 120;
+
+/**
+ * Deja guardados los vencimientos que corresponden a un fijo: los ya vencidos sin resolver
+ * y el próximo. Los de más adelante no se guardan (se calculan al proyectar).
+ * Debe llamarse dentro de una transacción que incluya programados y vencimientos.
+ */
+async function completarVencimientos(db: BaseFinanzas, p: Programado, hoy: string): Promise<void> {
+  if (p.borrado || p.archivado) return;
+  const existentes = await db.vencimientos.where('programadoId').equals(p.id).sortBy('fecha');
+  let ultimo: Pick<Vencimiento, 'fecha' | 'estado'> | undefined = existentes[existentes.length - 1];
+  const ahora = new Date().toISOString();
+  for (let i = 0; i < TOPE_GENERADOS; i++) {
+    // Se agrega otro si el último ya pasó o ya está resuelto.
+    if (ultimo && ultimo.fecha >= hoy && ultimo.estado === 'pendiente') break;
+    const fecha = ultimo ? siguienteDespues(p.fechaAncla, p.frecuencia, ultimo.fecha) : p.fechaAncla;
+    const venc: Vencimiento = {
+      id: crypto.randomUUID(),
+      creado: ahora,
+      modificado: ahora,
+      borrado: null,
+      programadoId: p.id,
+      perfilId: p.perfilId,
+      fecha,
+      importe: p.importe,
+      nombre: p.nombre,
+      estado: 'pendiente',
+      movimientoId: null,
+    };
+    await db.vencimientos.add(venc);
+    ultimo = venc;
+  }
+}
+
+/** Revisa todos los fijos del perfil y guarda los vencimientos que falten. No duplica nunca. */
+export async function asegurarVencimientos(perfilId: string, hoy: string = todayISO(), db: BaseFinanzas = dbPorDefecto) {
+  await db.transaction('rw', db.programados, db.vencimientos, async () => {
+    const programados = await db.programados.where('perfilId').equals(perfilId).toArray();
+    for (const p of programados) await completarVencimientos(db, p, hoy);
+  });
+}
+
+export async function crearProgramado(
+  perfilId: string,
+  datos: DatosProgramado,
+  db: BaseFinanzas = dbPorDefecto,
+  hoy: string = todayISO(),
+): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.transaction('rw', [db.perfiles, db.cuentas, db.categorias, db.programados, db.vencimientos], async () => {
+    await perfilVigente(db, perfilId);
+    const { proximo, ...validos } = await validarProgramado(db, perfilId, datos);
+    const programado: Programado = { ...nuevoRegistro(), id, perfilId, ...validos, fechaAncla: proximo, archivado: false };
+    await db.programados.add(programado);
+    await completarVencimientos(db, programado, hoy);
+  });
+  return id;
+}
+
+/** Próximo vencimiento pendiente de un fijo: el primero de hoy en adelante o, si no hay, el último pendiente. */
+export function proximoPendiente(vencimientos: Vencimiento[], hoy: string): Vencimiento | undefined {
+  const pendientes = vencimientos.filter((v) => v.estado === 'pendiente' && v.borrado === null).sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+  return pendientes.find((v) => v.fecha >= hoy) ?? pendientes[pendientes.length - 1];
+}
+
+/**
+ * Cambiar nombre o importe actualiza lo pendiente pero no toca pagos viejos.
+ * Cambiar la fecha o la periodicidad mueve el próximo vencimiento y recalcula desde ahí.
+ */
+export async function editarProgramado(
+  id: string,
+  datos: DatosProgramado,
+  db: BaseFinanzas = dbPorDefecto,
+  hoy: string = todayISO(),
+): Promise<void> {
+  await db.transaction('rw', [db.cuentas, db.categorias, db.programados, db.vencimientos], async () => {
+    const actual = await db.programados.get(id);
+    if (!actual || actual.borrado) throw new ErrorDeDatos('Ese gasto fijo ya no existe.');
+    if (datos.sentido !== actual.sentido) throw new ErrorDeDatos('No se puede cambiar de gasto a ingreso.');
+    const { proximo, ...validos } = await validarProgramado(db, actual.perfilId, datos);
+    const ahora = new Date().toISOString();
+    const vencs = await db.vencimientos.where('programadoId').equals(id).toArray();
+    for (const v of vencs) {
+      if (v.estado === 'pendiente') await db.vencimientos.update(v.id, { nombre: validos.nombre, importe: validos.importe, modificado: ahora });
+    }
+    const prox = proximoPendiente(vencs, hoy);
+    const cambioFrecuencia =
+      validos.frecuencia.cada !== actual.frecuencia.cada || validos.frecuencia.unidad !== actual.frecuencia.unidad;
+    let fechaAncla = actual.fechaAncla;
+    if (prox && (prox.fecha !== proximo || cambioFrecuencia)) {
+      if (vencs.some((v) => v.id !== prox.id && v.fecha === proximo)) {
+        throw new ErrorDeDatos('Ya hay un vencimiento de este fijo en esa fecha.');
+      }
+      await db.vencimientos.update(prox.id, { fecha: proximo, modificado: ahora });
+      fechaAncla = proximo; // Desde acá se calculan los siguientes.
+    } else if (!prox) {
+      fechaAncla = proximo;
+    }
+    await db.programados.update(id, { ...validos, fechaAncla, modificado: ahora });
+    await completarVencimientos(db, (await db.programados.get(id))!, hoy);
+  });
+}
+
+/** Borrado lógico: deja de avisar, pero el historial y los pagos quedan. Se puede deshacer. */
+export async function borrarProgramado(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  const ahora = new Date().toISOString();
+  await db.transaction('rw', db.programados, async () => {
+    const actual = await db.programados.get(id);
+    if (!actual || actual.borrado) return;
+    await db.programados.update(id, { borrado: ahora, modificado: ahora });
+  });
+}
+
+export async function deshacerBorrarProgramado(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.programados, async () => {
+    const actual = await db.programados.get(id);
+    if (!actual || !actual.borrado) return;
+    await db.programados.update(id, { borrado: null, modificado: new Date().toISOString() });
+  });
+}
+
+export type DatosConfirmacion = { importe: number; cuentaId: string; fecha: string };
+
+async function vencimientoPendiente(db: BaseFinanzas, id: string) {
+  const venc = await db.vencimientos.get(id);
+  if (!venc || venc.borrado) throw new ErrorDeDatos('Ese vencimiento ya no existe.');
+  // Segundo toque o dos pestañas abiertas: se corta acá y no se crea otro pago.
+  if (venc.estado !== 'pendiente') throw new ErrorDeDatos('Este vencimiento ya estaba confirmado.');
+  const programado = await db.programados.get(venc.programadoId);
+  if (!programado) throw new ErrorDeDatos('Ese gasto fijo ya no existe.');
+  return { venc, programado };
+}
+
+/**
+ * Confirmar el pago (o el cobro): en una sola transacción crea el movimiento, marca el vencimiento
+ * como pagado y deja guardado el próximo. Devuelve el id del movimiento creado.
+ */
+export async function confirmarVencimiento(
+  id: string,
+  datos: DatosConfirmacion,
+  db: BaseFinanzas = dbPorDefecto,
+  hoy: string = todayISO(),
+): Promise<string> {
+  const movimientoId = crypto.randomUUID();
+  await db.transaction(
+    'rw',
+    [db.perfiles, db.cuentas, db.categorias, db.movimientos, db.config, db.programados, db.vencimientos],
+    async () => {
+      const { venc, programado } = await vencimientoPendiente(db, id);
+      await perfilVigente(db, venc.perfilId);
+      // Si la categoría del fijo se borró, el pago queda sin categoría en vez de fallar.
+      const categoria = programado.categoriaId ? await db.categorias.get(programado.categoriaId) : undefined;
+      const validos = await validarMovimiento(db, venc.perfilId, {
+        clase: programado.sentido,
+        cuentaId: datos.cuentaId,
+        importe: datos.importe,
+        fecha: datos.fecha,
+        concepto: venc.nombre,
+        categoriaId: categoria && !categoria.borrado ? categoria.id : null,
+      });
+      await db.movimientos.add({
+        ...nuevoRegistro(),
+        id: movimientoId,
+        perfilId: venc.perfilId,
+        ...validos,
+        programadoId: programado.id,
+        vencimientoId: venc.id,
+      });
+      await db.vencimientos.update(venc.id, { estado: 'pagado', movimientoId, modificado: new Date().toISOString() });
+      await completarVencimientos(db, programado, hoy);
+    },
+  );
+  return movimientoId;
+}
+
+/** «Omitir este mes»: el vencimiento se cierra sin mover plata y queda el próximo. */
+export async function omitirVencimiento(id: string, db: BaseFinanzas = dbPorDefecto, hoy: string = todayISO()): Promise<void> {
+  await db.transaction('rw', db.programados, db.vencimientos, async () => {
+    const { venc, programado } = await vencimientoPendiente(db, id);
+    await db.vencimientos.update(venc.id, { estado: 'omitido', modificado: new Date().toISOString() });
+    await completarVencimientos(db, programado, hoy);
+  });
+}
+
+/** Deshace «Omitir»: vuelve a quedar pendiente. */
+export async function reabrirVencimiento(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.vencimientos, async () => {
+    const venc = await db.vencimientos.get(id);
+    if (!venc || venc.estado !== 'omitido') return;
+    await db.vencimientos.update(id, { estado: 'pendiente', modificado: new Date().toISOString() });
+  });
 }

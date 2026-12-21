@@ -64,3 +64,15 @@ export function formatDate(fecha: string, hoy: string = todayISO()): string {
   const text = (fecha.slice(0, 4) === hoy.slice(0, 4) ? shortFormat : longFormat).format(date);
   return text.replace('.', '');
 }
+
+/** Suma (o resta) días a una fecha AAAA-MM-DD. Se calcula en UTC para que el cambio de hora no corra el día. */
+export function addDays(fecha: string, n: number): string {
+  const [y, m, d] = fecha.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + n));
+  return date.toISOString().slice(0, 10);
+}
+
+/** Días que tiene un mes (mes de 1 a 12). */
+export function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
