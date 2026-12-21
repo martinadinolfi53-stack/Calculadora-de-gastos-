@@ -1,39 +1,67 @@
-import { CalendarClock, Minus, Plus, ReceiptText } from 'lucide-react';
+import { CalendarClock, Minus, Plus, ReceiptText, Users, Wallet } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, Section, TopBar } from '../components/ui';
+import { ListaMovimientos, porId } from '../components/movimientos';
+import { useDatosPerfilActivo } from '../db/consultas';
 import { navigate } from '../lib/router';
+import { formatMoney } from '../lib/money';
+import type { Currency } from '../lib/money';
+import { monthOf, todayISO } from '../lib/dates';
+import { ordenarRecientes, resumenPorMoneda } from '../lib/saldos';
+import type { Resumen } from '../lib/saldos';
 
 // Sin cuentas todavía no hay saldos que calcular: se muestra «—» en vez de inventar un $ 0.
 const NO_DATA = '—';
 
 export function Inicio() {
   const { open } = useSheets();
+  const datos = useDatosPerfilActivo();
+  const perfil = datos?.perfil;
+  const resumen = datos ? resumenPorMoneda(datos.cuentas, datos.movimientos, monthOf(todayISO())) : new Map<Currency, Resumen>();
+  const moneda: Currency = perfil?.moneda ?? 'UYU';
+  const principal = resumen.get(moneda);
+  // Otra moneda (por ejemplo dólares) se muestra aparte: no se convierte ni se suma.
+  const otras = [...resumen.entries()].filter(([m]) => m !== moneda);
+  const valor = (cents: number | undefined) => (cents === undefined ? NO_DATA : formatMoney(cents, moneda));
+  const ultimos = datos ? [...datos.movimientos].sort(ordenarRecientes).slice(0, 5) : [];
+
   return (
     <>
       <TopBar title="Inicio" />
 
       <div className="card glass">
         <p className="hero-label">Saldo real</p>
-        <p className="hero-value num">{NO_DATA}</p>
-        <p className="hint">Aparece cuando crees tu primera cuenta.</p>
+        <p className="hero-value num">{valor(principal?.saldoReal)}</p>
+        {otras.map(([m, r]) => (
+          <p key={m} className="hero-sub num">
+            y {formatMoney(r.saldoReal, m)}
+          </p>
+        ))}
+        {principal && principal.deudaTarjetas > 0 && (
+          <p className="hint num">Deuda de tarjetas: {formatMoney(principal.deudaTarjetas, moneda)}</p>
+        )}
+        {datos && !perfil && <p className="hint">Aparece cuando crees tu primer perfil y una cuenta.</p>}
+        {perfil && datos.cuentas.length === 0 && <p className="hint">Aparece cuando crees tu primera cuenta.</p>}
       </div>
 
       <div className="kpis" style={{ marginTop: 12 }}>
         <div className="kpi glass">
           <span className="kpi-label">Ingresos del mes</span>
-          <span className="kpi-value income num">{NO_DATA}</span>
+          <span className="kpi-value income num">{valor(principal?.ingresosMes)}</span>
         </div>
         <div className="kpi glass">
           <span className="kpi-label">Gastos del mes</span>
-          <span className="kpi-value num">{NO_DATA}</span>
+          <span className="kpi-value num">{valor(principal?.gastosMes)}</span>
         </div>
         <div className="kpi glass projected">
           <span className="kpi-label">Saldo proyectado · estimado</span>
           <span className="kpi-value num">≈ {NO_DATA}</span>
+          <span className="kpi-note">Llega con los gastos fijos</span>
         </div>
         <div className="kpi glass">
           <span className="kpi-label">Pendientes del mes</span>
           <span className="kpi-value num">{NO_DATA}</span>
+          <span className="kpi-note">Llega con los gastos fijos</span>
         </div>
       </div>
 
@@ -58,6 +86,36 @@ export function Inicio() {
         </button>
       </div>
 
+      {datos && !perfil && (
+        <Section title="Para empezar">
+          <EmptyState
+            icon={Users}
+            title="Creá tu primer perfil"
+            text="Por ejemplo «Personal». Después podés sumar uno por cada negocio, cada uno con sus cuentas y movimientos."
+            action={
+              <button type="button" className="btn btn-primary" onClick={() => open('perfil')}>
+                Nuevo perfil
+              </button>
+            }
+          />
+        </Section>
+      )}
+
+      {perfil && datos.cuentas.length === 0 && (
+        <Section title="Para empezar">
+          <EmptyState
+            icon={Wallet}
+            title="Agregá tu primera cuenta"
+            text="Itaú, BROU, efectivo, una billetera digital o una tarjeta de crédito, con el saldo que tiene hoy."
+            action={
+              <button type="button" className="btn btn-primary" onClick={() => open('cuenta')}>
+                Nueva cuenta
+              </button>
+            }
+          />
+        </Section>
+      )}
+
       <Section title="Próximos vencimientos">
         <EmptyState
           icon={CalendarClock}
@@ -71,12 +129,25 @@ export function Inicio() {
         />
       </Section>
 
-      <Section title="Últimos movimientos">
-        <EmptyState
-          icon={ReceiptText}
-          title="Sin movimientos todavía"
-          text="Cuando registres un gasto o un ingreso va a aparecer acá."
-        />
+      <Section
+        title="Últimos movimientos"
+        action={
+          ultimos.length > 0 ? (
+            <a className="btn chip" href="#/movimientos">
+              Ver todos
+            </a>
+          ) : undefined
+        }
+      >
+        {ultimos.length > 0 && datos ? (
+          <ListaMovimientos movimientos={ultimos} cuentas={porId(datos.cuentas)} categorias={porId(datos.categorias)} />
+        ) : (
+          <EmptyState
+            icon={ReceiptText}
+            title="Sin movimientos todavía"
+            text="Cuando registres un gasto o un ingreso va a aparecer acá."
+          />
+        )}
       </Section>
     </>
   );

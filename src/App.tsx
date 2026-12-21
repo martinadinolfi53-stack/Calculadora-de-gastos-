@@ -18,6 +18,9 @@ import {
   TransferenciaForm,
 } from './sheets/Formularios';
 import { SearchX } from 'lucide-react';
+import { ToastProvider } from './components/toast';
+import { HUE_POR_DEFECTO } from './components/perfil-visual';
+import { usePerfilActivo } from './db/consultas';
 
 const SCREENS: Record<string, () => JSX.Element> = {
   '/': Inicio,
@@ -51,12 +54,12 @@ function NoEncontrada() {
   );
 }
 
-function CurrentSheet({ name }: { name: SheetName }) {
+function CurrentSheet({ name, id }: { name: SheetName; id?: string }) {
   switch (name) {
     case 'gasto':
-      return <MovimientoForm tipo="gasto" />;
+      return <MovimientoForm tipo="gasto" id={id} />;
     case 'ingreso':
-      return <MovimientoForm tipo="ingreso" />;
+      return <MovimientoForm tipo="ingreso" id={id} />;
     case 'transferir':
       return <TransferenciaForm />;
     case 'fijo-gasto':
@@ -64,9 +67,9 @@ function CurrentSheet({ name }: { name: SheetName }) {
     case 'fijo-ingreso':
       return <ProgramadoForm sentido="ingreso" />;
     case 'cuenta':
-      return <CuentaForm />;
+      return <CuentaForm id={id} />;
     case 'perfil':
-      return <PerfilForm />;
+      return <PerfilForm id={id} />;
     case 'selector-perfil':
       return <SelectorPerfil />;
   }
@@ -76,8 +79,14 @@ const SHORTCUTS: Record<string, SheetName> = { g: 'gasto', i: 'ingreso', t: 'tra
 
 function Shell() {
   const path = useRoute();
-  const { current, open } = useSheets();
+  const { current, currentId, open } = useSheets();
   const Screen = SCREENS[path] ?? NoEncontrada;
+  const perfil = usePerfilActivo();
+
+  // El fondo y los acentos se tiñen con el color del perfil activo.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--hue', String(perfil?.color ?? HUE_POR_DEFECTO));
+  }, [perfil?.color]);
 
   // Atajos de teclado para la computadora, solo fuera de campos de texto y sin hojas abiertas.
   useEffect(() => {
@@ -105,7 +114,7 @@ function Shell() {
         </div>
       </main>
       <TabBar path={path} />
-      {current && <CurrentSheet name={current} />}
+      {current && <CurrentSheet key={`${current}-${currentId ?? ''}`} name={current} id={currentId} />}
     </div>
   );
 }
@@ -113,7 +122,9 @@ function Shell() {
 export default function App() {
   return (
     <SheetProvider>
-      <Shell />
+      <ToastProvider>
+        <Shell />
+      </ToastProvider>
     </SheetProvider>
   );
 }

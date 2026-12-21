@@ -14,9 +14,13 @@ export type SheetName =
 
 type SheetApi = {
   current: SheetName | null;
-  open: (name: SheetName) => void;
+  /** Registro que abre la hoja para editarlo (por ejemplo, el id del gasto). Sin él, la hoja crea uno nuevo. */
+  currentId: string | undefined;
+  open: (name: SheetName, id?: string) => void;
   /** Cambia a otra hoja sin apilarla (por ejemplo, del selector de perfil a «Nuevo perfil»). */
-  replace: (name: SheetName) => void;
+  replace: (name: SheetName, id?: string) => void;
+  /** Cierra sin preguntar, después de guardar. */
+  closeSaved: () => void;
   requestClose: () => void;
   setDirty: (dirty: boolean) => void;
 };
@@ -30,26 +34,34 @@ const DISCARD_MESSAGE = '¿Descartar lo que escribiste?';
  * del celular (o del navegador) las cierra en vez de salir de la pantalla.
  */
 export function SheetProvider({ children }: { children: ReactNode }) {
-  const [current, setCurrent] = useState<SheetName | null>(null);
+  const [state, setState] = useState<{ name: SheetName; id?: string } | null>(null);
+  const current = state?.name ?? null;
+  const currentId = state?.id;
   const dirty = useRef(false);
 
-  const open = useCallback((name: SheetName) => {
+  const open = useCallback((name: SheetName, id?: string) => {
     dirty.current = false;
-    window.history.pushState({ sheet: name }, '');
-    setCurrent(name);
+    window.history.pushState({ sheet: name, id }, '');
+    setState({ name, id });
   }, []);
 
-  const replace = useCallback((name: SheetName) => {
+  const replace = useCallback((name: SheetName, id?: string) => {
     dirty.current = false;
-    window.history.replaceState({ sheet: name }, '');
-    setCurrent(name);
+    window.history.replaceState({ sheet: name, id }, '');
+    setState({ name, id });
   }, []);
 
   const requestClose = useCallback(() => {
     if (dirty.current && !window.confirm(DISCARD_MESSAGE)) return;
     dirty.current = false;
     if (window.history.state?.sheet) window.history.back();
-    else setCurrent(null);
+    else setState(null);
+  }, []);
+
+  const closeSaved = useCallback(() => {
+    dirty.current = false;
+    if (window.history.state?.sheet) window.history.back();
+    else setState(null);
   }, []);
 
   const setDirty = useCallback((value: boolean) => {
@@ -58,6 +70,8 @@ export function SheetProvider({ children }: { children: ReactNode }) {
 
   const currentRef = useRef(current);
   currentRef.current = current;
+  const currentStateRef = useRef<{ sheet: SheetName; id?: string } | null>(null);
+  currentStateRef.current = state ? { sheet: state.name, id: state.id } : null;
 
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
@@ -66,20 +80,20 @@ export function SheetProvider({ children }: { children: ReactNode }) {
       // Atrás con datos sin guardar: se pregunta y, si se cancela, la hoja queda.
       if (prev && !next && dirty.current) {
         if (!window.confirm(DISCARD_MESSAGE)) {
-          window.history.pushState({ sheet: prev }, '');
+          window.history.pushState(currentStateRef.current, '');
           return;
         }
         dirty.current = false;
       }
-      setCurrent(next);
+      setState(next ? { name: next, id: event.state?.id as string | undefined } : null);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   const api = useMemo(
-    () => ({ current, open, replace, requestClose, setDirty }),
-    [current, open, replace, requestClose, setDirty],
+    () => ({ current, currentId, open, replace, closeSaved, requestClose, setDirty }),
+    [current, currentId, open, replace, closeSaved, requestClose, setDirty],
   );
   return <SheetContext.Provider value={api}>{children}</SheetContext.Provider>;
 }
@@ -96,10 +110,12 @@ type SheetProps = {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** Clase extra del pie, por ejemplo para sumar «Borrar». */
+  footerClass?: string;
 };
 
 /** Hoja de vidrio: sube desde abajo en el celular y aparece centrada en la computadora. */
-export function Sheet({ title, children, footer }: SheetProps) {
+export function Sheet({ title, children, footer, footerClass }: SheetProps) {
   const { requestClose } = useSheets();
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -156,7 +172,7 @@ export function Sheet({ title, children, footer }: SheetProps) {
           </button>
         </div>
         <div className="sheet-body">{children}</div>
-        {footer && <div className="sheet-foot">{footer}</div>}
+        {footer && <div className={`sheet-foot ${footerClass ?? ''}`}>{footer}</div>}
       </div>
     </div>
   );

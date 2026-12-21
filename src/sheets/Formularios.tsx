@@ -1,109 +1,335 @@
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { Briefcase, Heart, Home, Store, User, Users } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { Users, Wallet } from 'lucide-react';
 import { Sheet, useSheets } from '../components/sheets';
+import { useToast } from '../components/toast';
 import { AmountField, EmptyState, Field, Notice, Segmented } from '../components/ui';
+import { COLORES, HUE_POR_DEFECTO, ICONOS, iconoDePerfil } from '../components/perfil-visual';
+import {
+  useCategorias,
+  useCuenta,
+  useCuentas,
+  useMovimiento,
+  useMovimientos,
+  usePerfil,
+  usePerfilActivo,
+  usePerfiles,
+  useUltimaCuenta,
+} from '../db/consultas';
+import {
+  ErrorDeDatos,
+  borrarMovimiento,
+  crearCuenta,
+  crearPerfil,
+  deshacerBorrado,
+  editarCuenta,
+  editarMovimiento,
+  editarPerfil,
+  elegirPerfilActivo,
+  registrarMovimiento,
+} from '../db/servicios';
+import type { DatosMovimiento } from '../db/servicios';
+import type { Categoria, Cuenta, Movimiento, Perfil, TipoCuenta } from '../db/tipos';
 import type { Currency } from '../lib/money';
+import { parseAmount } from '../lib/money';
 import { todayISO } from '../lib/dates';
+
+type FormSheetProps = {
+  title: string;
+  children: ReactNode;
+  /** Valida y guarda. Si lanza ErrorDeDatos, su mensaje se muestra en la hoja. */
+  onSave?: () => Promise<void>;
+  /** Solo al editar: borra el registro. */
+  onDelete?: () => Promise<void>;
+  /** Para hojas que todavía no guardan: en qué entrega se habilita «Guardar». */
+  pendiente?: string;
+};
 
 /**
  * Formulario dentro de una hoja. Cualquier cambio lo marca como «con datos sin guardar»,
- * así al cerrarlo se pregunta antes de descartar.
- * Guardar se conecta a la base de datos en la Fase 3: hasta entonces el botón está
- * deshabilitado y la hoja lo explica, en vez de simular que guarda.
+ * así al cerrarlo se pregunta antes de descartar. Guardar se bloquea mientras guarda,
+ * para que dos toques seguidos no creen dos registros.
  */
-function FormSheet({ title, children }: { title: string; children: ReactNode }) {
+function FormSheet({ title, children, onSave, onDelete, pendiente }: FormSheetProps) {
   const { requestClose, setDirty } = useSheets();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const formId = `form-${title.replace(/\s+/g, '-').toLowerCase()}`;
-  const onSubmit = (e: FormEvent) => e.preventDefault();
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof ErrorDeDatos ? e.message : 'No se pudo guardar. Probá de nuevo.');
+      if (!(e instanceof ErrorDeDatos)) console.error(e);
+      setBusy(false);
+    }
+  };
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (onSave) run(onSave);
+  };
+
   return (
     <Sheet
       title={title}
+      footerClass={onDelete ? 'with-delete' : undefined}
       footer={
         <>
+          {onDelete && (
+            <button type="button" className="btn btn-danger" onClick={() => run(onDelete)} disabled={busy}>
+              Borrar
+            </button>
+          )}
           <button type="button" className="btn" onClick={requestClose}>
             Cancelar
           </button>
-          <button type="submit" form={formId} className="btn btn-primary" disabled aria-describedby={`${formId}-aviso`}>
-            Guardar
+          <button
+            type="submit"
+            form={formId}
+            className="btn btn-primary"
+            disabled={!onSave || busy}
+            aria-describedby={pendiente ? `${formId}-aviso` : undefined}
+          >
+            {busy ? 'Guardando…' : 'Guardar'}
           </button>
         </>
       }
     >
-      <form id={formId} className="stack" onSubmit={onSubmit} onInput={() => setDirty(true)} noValidate>
+      <form id={formId} className="stack" onSubmit={onSubmit} onInput={() => {
+          setDirty(true);
+          setError('');
+        }} noValidate>
         {children}
-        <div id={`${formId}-aviso`}>
-          <Notice>Vista previa: «Guardar» se habilita en la próxima entrega, cuando conectemos la base de datos.</Notice>
-        </div>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {pendiente && (
+          <div id={`${formId}-aviso`}>
+            <Notice>{pendiente}</Notice>
+          </div>
+        )}
       </form>
     </Sheet>
   );
 }
 
-function CuentaSelect({ label }: { label: string }) {
+/** Hoja que explica qué falta crear antes, con el botón para crearlo. */
+function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) {
+  const { replace } = useSheets();
   return (
-    <Field label={label}>
-      <select className="input" defaultValue="">
-        <option value="" disabled>
-          Primero creá una cuenta
-        </option>
-      </select>
-    </Field>
+    <Sheet title={title}>
+      {que === 'perfil' ? (
+        <EmptyState
+          icon={Users}
+          title="Primero creá un perfil"
+          text="Los gastos y las cuentas viven dentro de un perfil, por ejemplo «Personal»."
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => replace('perfil')}>
+              Nuevo perfil
+            </button>
+          }
+        />
+      ) : (
+        <EmptyState
+          icon={Wallet}
+          title="Primero creá una cuenta"
+          text="Elegí de dónde sale o adónde entra la plata: Itaú, BROU, efectivo…"
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => replace('cuenta')}>
+              Nueva cuenta
+            </button>
+          }
+        />
+      )}
+    </Sheet>
   );
 }
 
-function CategoriaSelect() {
+const leerImporte = (texto: string): number => {
+  const cents = parseAmount(texto);
+  if (cents === null || cents === 0) throw new ErrorDeDatos('Escribí el importe, por ejemplo 1.250,50.');
+  return cents;
+};
+
+/** Centésimos → texto para editar: 125050 → "1250,50". */
+const importeEditable = (cents: number): string =>
+  `${Math.trunc(cents / 100)}${cents % 100 ? `,${String(cents % 100).padStart(2, '0')}` : ''}`;
+
+/* ---------- Gasto e ingreso ---------- */
+
+/** Nuevo gasto, nuevo ingreso y su edición comparten la misma hoja: solo cambian textos y color. */
+export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: string }) {
+  const activo = usePerfilActivo();
+  const movimiento = useMovimiento(id);
+  // Al editar se usa el perfil del movimiento, no el activo: nada se cruza entre perfiles.
+  const perfilId = id ? movimiento?.perfilId : activo?.id;
+  const cuentas = useCuentas(perfilId);
+  const categorias = useCategorias(perfilId);
+  const ultima = useUltimaCuenta(perfilId);
+  const title = `${id ? 'Editar' : 'Nuevo'} ${tipo}`;
+
+  if (activo === undefined || movimiento === undefined || cuentas === undefined || categorias === undefined || ultima === undefined) {
+    return null; // Cargando: es cuestión de milisegundos.
+  }
+  if (id && (!movimiento || movimiento.borrado)) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Este movimiento ya no existe.</p>
+      </Sheet>
+    );
+  }
+  if (!perfilId) return <FaltaAlgo title={title} que="perfil" />;
+  if (cuentas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
+
+  const cuentaInicial =
+    movimiento?.cuentaId ?? (cuentas.some((c) => c.id === ultima) ? ultima! : cuentas[0].id);
   return (
-    <Field label="Categoría">
-      <select className="input" defaultValue="">
-        <option value="" disabled>
-          Elegí una categoría
-        </option>
-      </select>
-    </Field>
+    <MovimientoCampos
+      tipo={movimiento?.clase ?? tipo}
+      perfilId={perfilId}
+      movimiento={movimiento ?? undefined}
+      cuentas={cuentas}
+      categorias={categorias}
+      cuentaInicial={cuentaInicial}
+    />
   );
 }
 
-function FechaField({ label = 'Fecha' }: { label?: string }) {
-  return (
-    <Field label={label}>
-      <input className="input" type="date" defaultValue={todayISO()} />
-    </Field>
-  );
-}
+type CamposProps = {
+  tipo: 'gasto' | 'ingreso';
+  perfilId: string;
+  movimiento?: Movimiento;
+  cuentas: Cuenta[];
+  categorias: Categoria[];
+  cuentaInicial: string;
+};
 
-/** Nuevo gasto y Nuevo ingreso comparten la misma hoja: solo cambian textos y color. */
-export function MovimientoForm({ tipo }: { tipo: 'gasto' | 'ingreso' }) {
-  const [importe, setImporte] = useState('');
+function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cuentaInicial }: CamposProps) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
   const esGasto = tipo === 'gasto';
+  const nombre = esGasto ? 'Gasto' : 'Ingreso';
+  const [importe, setImporte] = useState(movimiento ? importeEditable(movimiento.importe) : '');
+  const [concepto, setConcepto] = useState(movimiento?.concepto ?? '');
+  const [cuentaId, setCuentaId] = useState(cuentaInicial);
+  const [categoriaId, setCategoriaId] = useState(movimiento?.categoriaId ?? '');
+  const [fecha, setFecha] = useState(movimiento?.fecha ?? todayISO());
+  const [descripcion, setDescripcion] = useState(movimiento?.descripcion ?? '');
+  const [observaciones, setObservaciones] = useState(movimiento?.observaciones ?? '');
+  const moneda = cuentas.find((c) => c.id === cuentaId)?.moneda ?? 'UYU';
+
+  const datos = (): DatosMovimiento => ({
+    clase: tipo,
+    cuentaId,
+    importe: leerImporte(importe),
+    fecha,
+    concepto,
+    categoriaId: categoriaId || null,
+    descripcion,
+    observaciones,
+  });
+
+  const onSave = async () => {
+    if (movimiento) {
+      const anterior: DatosMovimiento = { ...movimiento };
+      await editarMovimiento(movimiento.id, datos());
+      closeSaved();
+      show(`${nombre} actualizado`, () => editarMovimiento(movimiento.id, anterior));
+    } else {
+      const nuevo = await registrarMovimiento(perfilId, datos());
+      closeSaved();
+      show(`${nombre} guardado`, () => borrarMovimiento(nuevo));
+    }
+  };
+
+  const onDelete = movimiento
+    ? async () => {
+        await borrarMovimiento(movimiento.id);
+        closeSaved();
+        show(`${nombre} borrado`, () => deshacerBorrado(movimiento.id));
+      }
+    : undefined;
+
   return (
-    <FormSheet title={esGasto ? 'Nuevo gasto' : 'Nuevo ingreso'}>
-      <AmountField label="Importe" value={importe} onChange={setImporte} tone={esGasto ? 'expense' : 'income'} />
+    <FormSheet title={`${movimiento ? 'Editar' : 'Nuevo'} ${tipo}`} onSave={onSave} onDelete={onDelete}>
+      <AmountField label="Importe" value={importe} onChange={setImporte} tone={esGasto ? 'expense' : 'income'} currency={moneda} />
       <Field label={esGasto ? 'Establecimiento o concepto' : 'Origen o concepto'}>
         <input
           className="input"
           autoComplete="off"
+          value={concepto}
+          onChange={(e) => setConcepto(e.target.value)}
           placeholder={esGasto ? 'Por ejemplo: Ta-Ta, UTE, farmacia' : 'Por ejemplo: sueldo, venta'}
         />
       </Field>
-      <CuentaSelect label={esGasto ? 'Cuenta' : 'Cuenta que recibe'} />
-      <CategoriaSelect />
-      <FechaField />
-      <details className="more">
+      <Field label={esGasto ? 'Cuenta' : 'Cuenta que recibe'}>
+        <select className="input" value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
+          {cuentas.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+              {c.moneda === 'USD' ? ' (USD)' : ''}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Categoría">
+        <select className="input" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
+          <option value="">Sin categoría</option>
+          {categorias
+            .filter((c) => c.clase === tipo)
+            .map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nombre}
+              </option>
+            ))}
+        </select>
+      </Field>
+      <Field label="Fecha">
+        <input className="input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} required />
+      </Field>
+      <details className="more" open={Boolean(movimiento?.descripcion || movimiento?.observaciones) || undefined}>
         <summary>Más detalles</summary>
         <div className="stack">
           {esGasto && (
             <Field label="Descripción">
-              <input className="input" />
+              <input className="input" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} />
             </Field>
           )}
           <Field label="Observaciones">
-            <textarea className="input" />
+            <textarea className="input" value={observaciones} onChange={(e) => setObservaciones(e.target.value)} />
           </Field>
         </div>
       </details>
     </FormSheet>
+  );
+}
+
+/* ---------- Hojas que todavía no guardan (fases siguientes) ---------- */
+
+/** Lista de cuentas del perfil activo para las hojas que todavía son vista previa. */
+function CuentaSelectPrevia({ label }: { label: string }) {
+  const activo = usePerfilActivo();
+  const cuentas = useCuentas(activo?.id) ?? [];
+  return (
+    <Field label={label}>
+      <select className="input" defaultValue="">
+        <option value="" disabled>
+          {cuentas.length ? 'Elegí una cuenta' : 'Primero creá una cuenta'}
+        </option>
+        {cuentas.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.nombre}
+          </option>
+        ))}
+      </select>
+    </Field>
   );
 }
 
@@ -113,7 +339,7 @@ export function TransferenciaForm() {
   const [importe, setImporte] = useState('');
   const [tipo, setTipo] = useState<TipoTransferencia>('cuentas');
   return (
-    <FormSheet title="Transferir">
+    <FormSheet title="Transferir" pendiente="Vista previa: las transferencias se guardan a partir de la Fase 6.">
       <Segmented
         label="Tipo de transferencia"
         value={tipo}
@@ -125,17 +351,17 @@ export function TransferenciaForm() {
         ]}
       />
       <AmountField label="Importe" value={importe} onChange={setImporte} />
-      <CuentaSelect label="Desde" />
+      <CuentaSelectPrevia label="Desde" />
       {tipo === 'perfiles' ? (
         <Field label="Hacia el perfil">
           <select className="input" defaultValue="">
             <option value="" disabled>
-              Primero creá otro perfil
+              Elegí el perfil
             </option>
           </select>
         </Field>
       ) : (
-        <CuentaSelect label={tipo === 'tarjeta' ? 'Tarjeta de crédito' : 'Hacia'} />
+        <CuentaSelectPrevia label={tipo === 'tarjeta' ? 'Tarjeta de crédito' : 'Hacia'} />
       )}
       <Field label="Nombre">
         <input
@@ -146,7 +372,9 @@ export function TransferenciaForm() {
           }
         />
       </Field>
-      <FechaField />
+      <Field label="Fecha">
+        <input className="input" type="date" defaultValue={todayISO()} />
+      </Field>
       <p className="hint">
         {tipo === 'cuentas' && 'Mover plata entre tus cuentas no cuenta como gasto ni como ingreso.'}
         {tipo === 'tarjeta' && 'Lo que compraste con la tarjeta ya se contó como gasto; el pago solo baja la deuda.'}
@@ -173,7 +401,10 @@ export function ProgramadoForm({ sentido }: { sentido: 'gasto' | 'ingreso' }) {
   const [periodicidad, setPeriodicidad] = useState('mensual');
   const esGasto = sentido === 'gasto';
   return (
-    <FormSheet title={esGasto ? 'Nuevo gasto fijo' : 'Nuevo ingreso recurrente'}>
+    <FormSheet
+      title={esGasto ? 'Nuevo gasto fijo' : 'Nuevo ingreso recurrente'}
+      pendiente="Vista previa: los gastos fijos y los ingresos recurrentes se guardan a partir de la Fase 4."
+    >
       <Field label="Nombre">
         <input className="input" autoComplete="off" placeholder={esGasto ? 'Por ejemplo: UTE' : 'Por ejemplo: Sueldo'} />
       </Field>
@@ -201,9 +432,10 @@ export function ProgramadoForm({ sentido }: { sentido: 'gasto' | 'ingreso' }) {
           </Field>
         </div>
       )}
-      <FechaField label="Próximo vencimiento" />
-      <CuentaSelect label={esGasto ? 'Cuenta habitual' : 'Cuenta que recibe'} />
-      <CategoriaSelect />
+      <Field label="Próximo vencimiento">
+        <input className="input" type="date" defaultValue={todayISO()} />
+      </Field>
+      <CuentaSelectPrevia label={esGasto ? 'Cuenta habitual' : 'Cuenta que recibe'} />
       <Field label="Observaciones">
         <textarea className="input" />
       </Field>
@@ -216,26 +448,72 @@ export function ProgramadoForm({ sentido }: { sentido: 'gasto' | 'ingreso' }) {
   );
 }
 
-const TIPOS_CUENTA = [
+/* ---------- Cuentas ---------- */
+
+const TIPOS_CUENTA: [TipoCuenta, string][] = [
   ['banco', 'Cuenta bancaria'],
   ['efectivo', 'Efectivo'],
   ['billetera', 'Billetera digital'],
   ['ahorro', 'Ahorro'],
   ['credito', 'Tarjeta de crédito'],
-] as const;
+];
 
-export function CuentaForm() {
-  const [tipo, setTipo] = useState<string>('banco');
-  const [moneda, setMoneda] = useState<Currency>('UYU');
-  const [saldo, setSaldo] = useState('');
+export function CuentaForm({ id }: { id?: string }) {
+  const activo = usePerfilActivo();
+  const cuenta = useCuenta(id);
+  const movimientos = useMovimientos(id ? cuenta?.perfilId : undefined);
+  const title = id ? 'Editar cuenta' : 'Nueva cuenta';
+  if (activo === undefined || cuenta === undefined || movimientos === undefined) return null;
+  if (id && (!cuenta || cuenta.borrado)) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Esta cuenta ya no existe.</p>
+      </Sheet>
+    );
+  }
+  if (!id && !activo) return <FaltaAlgo title={title} que="perfil" />;
+  const tieneMovimientos = Boolean(cuenta && movimientos.some((m) => m.cuentaId === cuenta.id));
+  return <CuentaCampos perfilId={cuenta?.perfilId ?? activo!.id} cuenta={cuenta ?? undefined} monedaFija={tieneMovimientos} />;
+}
+
+function CuentaCampos({ perfilId, cuenta, monedaFija }: { perfilId: string; cuenta?: Cuenta; monedaFija: boolean }) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const [nombre, setNombre] = useState(cuenta?.nombre ?? '');
+  const [tipo, setTipo] = useState<TipoCuenta>(cuenta?.tipo ?? 'banco');
+  const [moneda, setMoneda] = useState<Currency>(cuenta?.moneda ?? 'UYU');
+  const [saldo, setSaldo] = useState(cuenta && cuenta.saldoInicial !== 0 ? importeEditable(Math.abs(cuenta.saldoInicial)) : '');
   const esCredito = tipo === 'credito';
+
+  const onSave = async () => {
+    const cents = saldo.trim() === '' ? 0 : parseAmount(saldo);
+    if (cents === null) throw new ErrorDeDatos('Revisá el saldo, por ejemplo 15.000 o 1.250,50.');
+    // La deuda de una tarjeta se guarda en negativo: es plata que se debe.
+    const datos = { nombre, tipo, moneda, saldoInicial: esCredito ? -cents : cents };
+    if (cuenta) {
+      await editarCuenta(cuenta.id, datos);
+      closeSaved();
+      show('Cuenta actualizada');
+    } else {
+      await crearCuenta(perfilId, datos);
+      closeSaved();
+      show('Cuenta creada');
+    }
+  };
+
   return (
-    <FormSheet title="Nueva cuenta">
+    <FormSheet title={cuenta ? 'Editar cuenta' : 'Nueva cuenta'} onSave={onSave}>
       <Field label="Nombre">
-        <input className="input" autoComplete="off" placeholder="Por ejemplo: Itaú, BROU, Efectivo" />
+        <input
+          className="input"
+          autoComplete="off"
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          placeholder="Por ejemplo: Itaú, BROU, Efectivo"
+        />
       </Field>
       <Field label="Tipo">
-        <select className="input" value={tipo} onChange={(e) => setTipo(e.target.value)}>
+        <select className="input" value={tipo} onChange={(e) => setTipo(e.target.value as TipoCuenta)}>
           {TIPOS_CUENTA.map(([value, label]) => (
             <option key={value} value={value}>
               {label}
@@ -243,50 +521,89 @@ export function CuentaForm() {
           ))}
         </select>
       </Field>
-      <Segmented
-        label="Moneda"
-        value={moneda}
-        onChange={setMoneda}
-        options={[
-          { value: 'UYU', label: 'Pesos (UYU)' },
-          { value: 'USD', label: 'Dólares (USD)' },
-        ]}
+      {monedaFija ? (
+        <p className="hint">
+          Moneda: {moneda === 'UYU' ? 'pesos (UYU)' : 'dólares (USD)'}. No se puede cambiar porque la cuenta ya tiene movimientos.
+        </p>
+      ) : (
+        <Segmented
+          label="Moneda"
+          value={moneda}
+          onChange={setMoneda}
+          options={[
+            { value: 'UYU', label: 'Pesos (UYU)' },
+            { value: 'USD', label: 'Dólares (USD)' },
+          ]}
+        />
+      )}
+      <AmountField
+        label={cuenta ? (esCredito ? 'Deuda al crearla' : 'Saldo al crearla') : esCredito ? 'Deuda actual' : 'Saldo actual'}
+        value={saldo}
+        onChange={setSaldo}
+        currency={moneda}
       />
-      <AmountField label={esCredito ? 'Deuda actual' : 'Saldo actual'} value={saldo} onChange={setSaldo} currency={moneda} />
       <p className="hint">
-        {esCredito
-          ? 'Las compras con tarjeta se cuentan como gasto el día que comprás; la deuda baja cuando la pagás.'
-          : 'Es el punto de partida: desde acá la app suma y resta tus movimientos.'}
+        {cuenta
+          ? 'Es el punto de partida. Si lo cambiás, el saldo de hoy se recalcula con todos los movimientos.'
+          : esCredito
+            ? 'Las compras con tarjeta se cuentan como gasto el día que comprás; la deuda baja cuando la pagás.'
+            : 'Es el punto de partida: desde acá la app suma y resta tus movimientos.'}
       </p>
     </FormSheet>
   );
 }
 
-const COLORES = [
-  { hue: 222, nombre: 'Azul' },
-  { hue: 268, nombre: 'Violeta' },
-  { hue: 330, nombre: 'Rosa' },
-  { hue: 18, nombre: 'Naranja' },
-  { hue: 145, nombre: 'Verde' },
-  { hue: 190, nombre: 'Turquesa' },
-];
+/* ---------- Perfiles ---------- */
 
-const ICONOS: { id: string; icon: LucideIcon; nombre: string }[] = [
-  { id: 'user', icon: User, nombre: 'Persona' },
-  { id: 'store', icon: Store, nombre: 'Local' },
-  { id: 'briefcase', icon: Briefcase, nombre: 'Trabajo' },
-  { id: 'home', icon: Home, nombre: 'Casa' },
-  { id: 'heart', icon: Heart, nombre: 'Familia' },
-];
+export function PerfilForm({ id }: { id?: string }) {
+  const perfil = usePerfil(id);
+  const perfiles = usePerfiles();
+  if (perfil === undefined || perfiles === undefined) return null;
+  if (id && (!perfil || perfil.borrado)) {
+    return (
+      <Sheet title="Editar perfil">
+        <p className="hint">Este perfil ya no existe.</p>
+      </Sheet>
+    );
+  }
+  return <PerfilCampos perfil={perfil ?? undefined} primero={perfiles.length === 0} />;
+}
 
-export function PerfilForm() {
-  const [tipo, setTipo] = useState<'personal' | 'negocio'>('personal');
-  const [hue, setHue] = useState(222);
-  const [icono, setIcono] = useState('user');
+function PerfilCampos({ perfil, primero }: { perfil?: Perfil; primero: boolean }) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const [nombre, setNombre] = useState(perfil?.nombre ?? (primero ? 'Personal' : ''));
+  const [tipo, setTipo] = useState<'personal' | 'negocio'>(perfil?.tipo ?? (primero ? 'personal' : 'negocio'));
+  const [hue, setHue] = useState(perfil?.color ?? HUE_POR_DEFECTO);
+  const [icono, setIcono] = useState(perfil?.icono ?? (primero ? 'user' : 'store'));
+
+  const onSave = async () => {
+    const datos = { nombre, tipo, color: hue, icono };
+    if (perfil) {
+      await editarPerfil(perfil.id, datos);
+      closeSaved();
+      show('Perfil actualizado');
+      return;
+    }
+    const nuevo = await crearPerfil(datos);
+    // Quien crea un perfil casi siempre quiere empezar a usarlo.
+    await elegirPerfilActivo(nuevo);
+    closeSaved();
+    show(`Perfil creado: ahora estás en ${nombre.trim()}`);
+    // Pide al navegador que no borre los datos para liberar espacio (en algunos navegadores lo pregunta).
+    if (primero) navigator.storage?.persist?.().catch(() => undefined);
+  };
+
   return (
-    <FormSheet title="Nuevo perfil">
+    <FormSheet title={perfil ? 'Editar perfil' : 'Nuevo perfil'} onSave={onSave}>
       <Field label="Nombre">
-        <input className="input" autoComplete="off" placeholder="Por ejemplo: Personal, KND Burger" />
+        <input
+          className="input"
+          autoComplete="off"
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          placeholder="Por ejemplo: Personal, KND Burger"
+        />
       </Field>
       <Segmented
         label="Tipo"
@@ -297,6 +614,13 @@ export function PerfilForm() {
           { value: 'negocio', label: 'Negocio' },
         ]}
       />
+      {!perfil && (
+        <p className="hint">
+          {tipo === 'personal'
+            ? 'Arranca con categorías como Supermercado, Servicios, Transporte y Sueldo.'
+            : 'Arranca con categorías como Mercadería e insumos, Sueldos, Impuestos y Ventas.'}
+        </p>
+      )}
       <div className="field">
         <span>Color</span>
         <div className="swatches" role="group" aria-label="Color">
@@ -316,13 +640,13 @@ export function PerfilForm() {
       <div className="field">
         <span>Ícono</span>
         <div className="swatches" role="group" aria-label="Ícono">
-          {ICONOS.map(({ id, icon: Icon, nombre }) => (
+          {ICONOS.map(({ id, icon: Icon, nombre: etiqueta }) => (
             <button
               key={id}
               type="button"
               className="btn icon-btn"
               aria-pressed={icono === id}
-              aria-label={nombre}
+              aria-label={etiqueta}
               onClick={() => setIcono(id)}
               style={icono === id ? { background: `hsl(${hue} 78% 52%)`, color: '#fff' } : undefined}
             >
@@ -336,19 +660,61 @@ export function PerfilForm() {
 }
 
 export function SelectorPerfil() {
-  const { replace } = useSheets();
+  const { replace, closeSaved } = useSheets();
+  const perfiles = usePerfiles();
+  const activo = usePerfilActivo();
+  if (perfiles === undefined || activo === undefined) return null;
+
+  const elegir = async (id: string) => {
+    await elegirPerfilActivo(id);
+    closeSaved();
+  };
+
   return (
     <Sheet title="Perfiles">
-      <EmptyState
-        icon={Users}
-        title="Todavía no hay perfiles"
-        text="Creá uno para tus finanzas personales y otro por cada negocio. Cambiás entre ellos desde acá."
-        action={
-          <button type="button" className="btn btn-primary" onClick={() => replace('perfil')}>
+      {perfiles.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="Todavía no hay perfiles"
+          text="Creá uno para tus finanzas personales y otro por cada negocio. Cambiás entre ellos desde acá."
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => replace('perfil')}>
+              Nuevo perfil
+            </button>
+          }
+        />
+      ) : (
+        <div className="stack">
+          <div className="list glass" role="group" aria-label="Elegí el perfil">
+            {perfiles.map((p) => {
+              const Icon = iconoDePerfil(p.icono);
+              const esActivo = p.id === activo?.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="row"
+                  aria-current={esActivo || undefined}
+                  onClick={() => elegir(p.id)}
+                >
+                  <span className="profile-dot" style={{ background: `hsl(${p.color} 78% 50%)` }} aria-hidden="true">
+                    <Icon size={16} />
+                  </span>
+                  <span className="row-body">
+                    <span className="row-title">{p.nombre}</span>
+                    <br />
+                    <span className="row-sub">{p.tipo === 'personal' ? 'Personal' : 'Negocio'}</span>
+                  </span>
+                  {esActivo && <span className="row-sub">Activo</span>}
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" className="btn" onClick={() => replace('perfil')}>
             Nuevo perfil
           </button>
-        }
-      />
+        </div>
+      )}
     </Sheet>
   );
 }

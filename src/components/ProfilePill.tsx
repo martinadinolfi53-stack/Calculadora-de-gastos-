@@ -1,23 +1,25 @@
 import { User } from 'lucide-react';
 import { useSheets } from './sheets';
+import { usePerfilActivo } from '../db/consultas';
+import { iconoDePerfil } from './perfil-visual';
 
-/**
- * Muestra el perfil activo y abre el selector. Los perfiles se guardan
- * a partir de la Fase 3; mientras tanto indica que todavía no hay ninguno.
- */
+/** Muestra el perfil activo, con su color e ícono, y abre el selector. */
 export function ProfilePill() {
   const { open } = useSheets();
+  const perfil = usePerfilActivo();
+  const Icon = perfil ? iconoDePerfil(perfil.icono) : User;
+  const nombre = perfil === undefined ? '…' : (perfil?.nombre ?? 'Sin perfil');
   return (
     <button
       type="button"
       className="btn profile-pill glass-thin"
       onClick={() => open('selector-perfil')}
-      aria-label="Perfil activo: ninguno. Cambiar de perfil"
+      aria-label={`Perfil activo: ${perfil ? perfil.nombre : 'ninguno'}. Cambiar de perfil`}
     >
       <span className="profile-dot" aria-hidden="true">
-        <User size={16} />
+        <Icon size={16} />
       </span>
-      <span>Sin perfil</span>
+      <span>{nombre}</span>
     </button>
   );
 }
