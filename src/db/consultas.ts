@@ -3,7 +3,7 @@
 
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './base';
-import type { Categoria, Cuenta, Movimiento, Perfil, Programado, Vencimiento } from './tipos';
+import type { Categoria, Cuenta, Movimiento, MovimientoStock, Perfil, Producto, Programado, Vencimiento } from './tipos';
 
 const vigente = (r: { borrado: string | null }) => r.borrado === null;
 const porNombre = (a: { nombre: string }, b: { nombre: string }) => a.nombre.localeCompare(b.nombre, 'es');
@@ -121,6 +121,30 @@ export function useProgramado(id: string | undefined): Programado | null | undef
 
 export function useVencimiento(id: string | undefined): Vencimiento | null | undefined {
   return useLiveQuery(async () => (id ? ((await db.vencimientos.get(id)) ?? null) : null), [id]);
+}
+
+/** Productos del perfil, archivados incluidos (con su marca). */
+export function useProductos(perfilId: string | undefined): Producto[] | undefined {
+  return useLiveQuery(
+    async () => (perfilId ? (await db.productos.where('perfilId').equals(perfilId).toArray()).filter(vigente).sort(porNombre) : []),
+    [perfilId],
+  );
+}
+
+export function useProducto(id: string | undefined): Producto | null | undefined {
+  return useLiveQuery(async () => (id ? ((await db.productos.get(id)) ?? null) : null), [id]);
+}
+
+/** Movimientos de stock vigentes del perfil. */
+export function useStock(perfilId: string | undefined): MovimientoStock[] | undefined {
+  return useLiveQuery(
+    async () => (perfilId ? (await db.stock.where('perfilId').equals(perfilId).toArray()).filter(vigente) : []),
+    [perfilId],
+  );
+}
+
+export function useMovimientoStock(id: string | undefined): MovimientoStock | null | undefined {
+  return useLiveQuery(async () => (id ? ((await db.stock.get(id)) ?? null) : null), [id]);
 }
 
 export type DatosPerfil = {

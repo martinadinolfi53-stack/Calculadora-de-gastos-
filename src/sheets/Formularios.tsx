@@ -79,7 +79,7 @@ type FormSheetProps = {
  * así al cerrarlo se pregunta antes de descartar. Guardar se bloquea mientras guarda,
  * para que dos toques seguidos no creen dos registros.
  */
-function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Guardar', secundaria }: FormSheetProps) {
+export function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Guardar', secundaria }: FormSheetProps) {
   const { requestClose, setDirty } = useSheets();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -155,7 +155,7 @@ function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Gu
 }
 
 /** Hoja que explica qué falta crear antes, con el botón para crearlo. */
-function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) {
+export function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) {
   const { replace } = useSheets();
   return (
     <Sheet title={title}>
@@ -186,14 +186,14 @@ function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) 
   );
 }
 
-const leerImporte = (texto: string): number => {
+export const leerImporte = (texto: string): number => {
   const cents = parseAmount(texto);
   if (cents === null || cents === 0) throw new ErrorDeDatos('Escribí el importe, por ejemplo 1.250,50.');
   return cents;
 };
 
 /** Centésimos → texto para editar: 125050 → "1250,50". */
-const importeEditable = (cents: number): string =>
+export const importeEditable = (cents: number): string =>
   `${Math.trunc(cents / 100)}${cents % 100 ? `,${String(cents % 100).padStart(2, '0')}` : ''}`;
 
 /* ---------- Gasto e ingreso ---------- */
@@ -314,6 +314,12 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
 
   return (
     <FormSheet title={`${movimiento ? 'Editar' : 'Nuevo'} ${tipo}`} onSave={onSave} onDelete={onDelete}>
+      {movimiento?.stockId && (
+        <Notice>
+          Se anotó junto con {esGasto ? 'una compra' : 'una venta'} de stock. Si lo borrás acá, el stock no cambia: para deshacer las dos
+          cosas, borrá el movimiento desde Stock.
+        </Notice>
+      )}
       {/* Para no registrar dos veces lo mismo: si es un fijo pendiente, mejor confirmarlo desde ahí. */}
       {sugeridos.map((v) => (
         <div key={v.id} className="sugerencia">

@@ -12,7 +12,12 @@ export type SheetName =
   | 'cuenta'
   | 'categoria'
   | 'perfil'
-  | 'selector-perfil';
+  | 'selector-perfil'
+  | 'producto'
+  | 'stock-compra'
+  | 'stock-venta'
+  | 'stock-ajuste'
+  | 'stock-mov';
 
 type SheetApi = {
   current: SheetName | null;

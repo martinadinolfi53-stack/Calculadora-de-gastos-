@@ -28,26 +28,26 @@ const MAX_CENTS = 99_999_999_999;
 const MONEDAS: Currency[] = ['UYU', 'USD'];
 const TIPOS_CUENTA: TipoCuenta[] = ['banco', 'efectivo', 'billetera', 'ahorro', 'credito'];
 
-function nuevoRegistro(): Registro {
+export function nuevoRegistro(): Registro {
   const ahora = new Date().toISOString();
   return { id: crypto.randomUUID(), creado: ahora, modificado: ahora, borrado: null };
 }
 
-function texto(valor: string | undefined, campo: string, obligatorio = false): string {
+export function texto(valor: string | undefined, campo: string, obligatorio = false): string {
   const limpio = (valor ?? '').trim();
   if (obligatorio && limpio === '') throw new ErrorDeDatos(`Falta ${campo}.`);
   if (limpio.length > 200) throw new ErrorDeDatos(`${campo[0].toUpperCase()}${campo.slice(1)} es demasiado largo.`);
   return limpio;
 }
 
-function importePositivo(cents: number): number {
+export function importePositivo(cents: number): number {
   if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_CENTS) {
     throw new ErrorDeDatos('Revisá el importe: tiene que ser mayor que cero.');
   }
   return cents;
 }
 
-function fecha(valor: string): string {
+export function fecha(valor: string): string {
   if (!isValidISODate(valor)) throw new ErrorDeDatos('Revisá la fecha.');
   return valor;
 }
@@ -150,7 +150,7 @@ function validarCuenta(datos: DatosCuenta) {
   return { nombre: texto(datos.nombre, 'el nombre', true), tipo: datos.tipo, moneda: datos.moneda, saldoInicial: datos.saldoInicial };
 }
 
-async function perfilVigente(db: BaseFinanzas, perfilId: string): Promise<Perfil> {
+export async function perfilVigente(db: BaseFinanzas, perfilId: string): Promise<Perfil> {
   const perfil = await db.perfiles.get(perfilId);
   if (!perfil || perfil.borrado) throw new ErrorDeDatos('Primero elegí un perfil.');
   return perfil;
@@ -308,7 +308,7 @@ async function validarCuentaYCategoria(
   }
 }
 
-async function validarMovimiento(db: BaseFinanzas, perfilId: string, datos: DatosMovimiento, antes?: Antes) {
+export async function validarMovimiento(db: BaseFinanzas, perfilId: string, datos: DatosMovimiento, antes?: Antes) {
   if (datos.clase !== 'gasto' && datos.clase !== 'ingreso') throw new ErrorDeDatos('Tipo de movimiento desconocido.');
   await validarCuentaYCategoria(db, perfilId, datos.clase, datos.cuentaId, datos.categoriaId, antes);
   return {
@@ -323,7 +323,7 @@ async function validarMovimiento(db: BaseFinanzas, perfilId: string, datos: Dato
   };
 }
 
-const claveUltimaCuenta = (perfilId: string) => `ultimaCuenta:${perfilId}`;
+export const claveUltimaCuenta = (perfilId: string) => `ultimaCuenta:${perfilId}`;
 
 export async function registrarMovimiento(
   perfilId: string,

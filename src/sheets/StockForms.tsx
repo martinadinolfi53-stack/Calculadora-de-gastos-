@@ -1,0 +1,412 @@
+import { useState } from 'react';
+import { Sheet, useSheets } from '../components/sheets';
+import { useToast } from '../components/toast';
+import { AmountField, Field, Notice } from '../components/ui';
+import {
+  paraElegir,
+  useCategorias,
+  useCuentas,
+  useMovimiento,
+  useMovimientoStock,
+  usePerfilActivo,
+  useProducto,
+  useStock,
+  useUltimaCuenta,
+} from '../db/consultas';
+import { ErrorDeDatos } from '../db/servicios';
+import { archivarProducto, borrarStock, crearProducto, deshacerBorrarStock, editarProducto, registrarStock, stockActual } from '../db/stock';
+import type { DatosProducto } from '../db/stock';
+import type { Categoria, Cuenta, Producto, TipoStock } from '../db/tipos';
+import { UNIDADES, cantidadEditable, definicionDe, formatCantidad, parseCantidad } from '../lib/cantidades';
+import { formatDate, todayISO } from '../lib/dates';
+import { formatMoney } from '../lib/money';
+import { navigate } from '../lib/router';
+import { FaltaAlgo, FormSheet, leerImporte } from './Formularios';
+
+/** Campo de cantidad con la unidad al lado y la vista previa de lo que se va a guardar. */
+function CantidadField({ label, value, onChange, unidad }: { label: string; value: string; onChange: (v: string) => void; unidad: string }) {
+  const milesimas = parseCantidad(value, unidad);
+  const invalida = value.trim() !== '' && milesimas === null;
+  const def = definicionDe(unidad);
+  return (
+    <Field label={label}>
+      <input
+        className="input num"
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder={def.entera ? 'Por ejemplo: 12' : 'Por ejemplo: 2,5'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalida}
+      />
+      <span className={invalida ? 'field-error' : 'amount-preview'} aria-live="polite">
+        {invalida
+          ? def.entera
+            ? `Se cuenta de a uno: escribí un número entero de ${def.plural}.`
+            : 'Revisá la cantidad: por ejemplo 2,5 (hasta 3 decimales).'
+          : milesimas !== null
+            ? formatCantidad(milesimas, unidad)
+            : `En ${def.plural}`}
+      </span>
+    </Field>
+  );
+}
+
+const leerCantidad = (texto: string, unidad: string, permiteCero = false): number => {
+  const v = parseCantidad(texto, unidad);
+  if (v === null || (v === 0 && !permiteCero)) throw new ErrorDeDatos('Escribí la cantidad, por ejemplo 2,5.');
+  return v;
+};
+
+/* ---------- Producto ---------- */
+
+export function ProductoForm({ id }: { id?: string }) {
+  const activo = usePerfilActivo();
+  const producto = useProducto(id);
+  const movimientos = useStock(id ? producto?.perfilId : undefined);
+  const title = id ? 'Editar producto' : 'Nuevo producto';
+  if (activo === undefined || producto === undefined || movimientos === undefined) return null;
+  if (id && (!producto || producto.borrado)) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Este producto ya no existe.</p>
+      </Sheet>
+    );
+  }
+  if (!id && !activo) return <FaltaAlgo title={title} que="perfil" />;
+  const usado = Boolean(producto) && movimientos.some((m) => m.productoId === id);
+  return <ProductoCampos perfilId={producto?.perfilId ?? activo!.id} producto={producto ?? undefined} unidadFija={usado} />;
+}
+
+const OTRA = '__otra';
+
+function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; producto?: Producto; unidadFija: boolean }) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const deLista = !producto || UNIDADES.some((u) => u.id === producto.unidad);
+  const [nombre, setNombre] = useState(producto?.nombre ?? '');
+  const [eleccion, setEleccion] = useState(producto ? (deLista ? producto.unidad : OTRA) : 'unidad');
+  const [otra, setOtra] = useState(deLista ? '' : (producto?.unidad ?? ''));
+  const [minimo, setMinimo] = useState(producto?.minimo != null ? cantidadEditable(producto.minimo) : '');
+  const unidad = eleccion === OTRA ? otra.trim() : eleccion;
+
+  const datos = (): DatosProducto => {
+    if (unidad === '') throw new ErrorDeDatos('Escribí la unidad, por ejemplo «docena».');
+    return { nombre, unidad, minimo: minimo.trim() === '' ? null : leerCantidad(minimo, unidad, true) };
+  };
+
+  const onSave = async () => {
+    if (producto) {
+      const anterior: DatosProducto = { nombre: producto.nombre, unidad: producto.unidad, minimo: producto.minimo };
+      await editarProducto(producto.id, datos());
+      closeSaved();
+      show('Producto actualizado', () => editarProducto(producto.id, anterior));
+    } else {
+      const nuevo = await crearProducto(perfilId, datos());
+      // Cerrar la hoja vuelve atrás en el historial: recién después se abre la ficha del producto.
+      if (window.history.state?.sheet) window.addEventListener('popstate', () => navigate(`/mas/stock/${nuevo}`), { once: true });
+      else navigate(`/mas/stock/${nuevo}`);
+      closeSaved();
+      show('Producto creado', () => archivarProducto(nuevo));
+    }
+  };
+
+  const archivar = producto
+    ? {
+        label: producto.archivado ? 'Desarchivar' : 'Archivar',
+        action: async () => {
+          const archivado = !producto.archivado;
+          await archivarProducto(producto.id, archivado);
+          closeSaved();
+          show(archivado ? `${producto.nombre} archivado` : `${producto.nombre}: vuelve a estar en uso`, () =>
+            archivarProducto(producto.id, !archivado),
+          );
+        },
+      }
+    : undefined;
+
+  return (
+    <FormSheet title={producto ? 'Editar producto' : 'Nuevo producto'} onSave={onSave} secundaria={archivar}>
+      {producto?.archivado && <Notice>Está archivado: no aparece en la lista ni acepta movimientos. Su historial se conserva.</Notice>}
+      <Field label="Nombre">
+        <input
+          className="input"
+          autoComplete="off"
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          placeholder="Por ejemplo: Pan de hamburguesa, Carne picada, Coca-Cola 1,5 L"
+        />
+      </Field>
+      <Field label="Se mide en">
+        <select className="input" value={eleccion} onChange={(e) => setEleccion(e.target.value)} disabled={unidadFija}>
+          {UNIDADES.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.plural === u.singular ? u.singular : `${u.plural[0].toUpperCase()}${u.plural.slice(1)}`}
+            </option>
+          ))}
+          <option value={OTRA}>Otra…</option>
+        </select>
+      </Field>
+      {eleccion === OTRA && (
+        <Field label="Unidad">
+          <input
+            className="input"
+            autoComplete="off"
+            value={otra}
+            onChange={(e) => setOtra(e.target.value)}
+            disabled={unidadFija}
+            placeholder="Por ejemplo: docena, bolsa, rollo"
+          />
+        </Field>
+      )}
+      {unidadFija && <p className="hint">La unidad no se puede cambiar porque ya tiene movimientos.</p>}
+      <CantidadField label="Avisarme cuando queden (opcional)" value={minimo} onChange={setMinimo} unidad={unidad || 'unidad'} />
+      <p className="hint">Si hay esa cantidad o menos, en Stock aparece «Queda poco». Dejalo vacío si no querés aviso.</p>
+    </FormSheet>
+  );
+}
+
+/* ---------- Compra, venta y ajuste ---------- */
+
+export function StockForm({ tipo, productoId }: { tipo: TipoStock; productoId?: string }) {
+  const producto = useProducto(productoId);
+  const movimientos = useStock(producto?.perfilId);
+  const cuentas = useCuentas(producto?.perfilId);
+  const categorias = useCategorias(producto?.perfilId);
+  const ultima = useUltimaCuenta(producto?.perfilId);
+  const title = TITULOS[tipo];
+  if (producto === undefined || movimientos === undefined || cuentas === undefined || categorias === undefined || ultima === undefined) return null;
+  if (!producto || producto.borrado) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Este producto ya no existe.</p>
+      </Sheet>
+    );
+  }
+  if (producto.archivado) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">«{producto.nombre}» está archivado. Desarchivalo para cargarle movimientos.</p>
+      </Sheet>
+    );
+  }
+  const elegibles = paraElegir(cuentas);
+  const cuentaInicial = elegibles.some((c) => c.id === ultima) ? ultima! : (elegibles[0]?.id ?? '');
+  return (
+    <StockCampos
+      tipo={tipo}
+      producto={producto}
+      hay={stockActual(movimientos, producto.id)}
+      cuentas={elegibles}
+      categorias={paraElegir(categorias)}
+      cuentaInicial={cuentaInicial}
+    />
+  );
+}
+
+const TITULOS: Record<TipoStock, string> = { compra: 'Compra', venta: 'Venta', ajuste: 'Ajuste de stock' };
+/** Categoría que se propone para la plata, si el perfil la tiene. */
+const CATEGORIA_SUGERIDA = { compra: 'Mercadería e insumos', venta: 'Ventas' } as const;
+
+type StockCamposProps = { tipo: TipoStock; producto: Producto; hay: number; cuentas: Cuenta[]; categorias: Categoria[]; cuentaInicial: string };
+
+function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }: StockCamposProps) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const esAjuste = tipo === 'ajuste';
+  const esCompra = tipo === 'compra';
+  const clase = esCompra ? 'gasto' : 'ingreso';
+  const deClase = categorias.filter((c) => c.clase === clase);
+  const sugerida = esAjuste ? undefined : deClase.find((c) => c.nombre === CATEGORIA_SUGERIDA[tipo]);
+  const [cantidad, setCantidad] = useState('');
+  const [fecha, setFecha] = useState(todayISO());
+  const [nota, setNota] = useState('');
+  // Mientras la persona no los toca, la casilla, la cuenta y la categoría siguen lo propuesto:
+  // las listas pueden terminar de cargar después de abrir la hoja.
+  const [conPlataElegido, setConPlata] = useState<boolean | null>(null);
+  const [importe, setImporte] = useState('');
+  const [cuentaElegida, setCuentaId] = useState<string | null>(null);
+  const [categoriaElegida, setCategoriaId] = useState<string | null>(null);
+  const conPlata = !esAjuste && cuentas.length > 0 && (conPlataElegido ?? true);
+  const cuentaId = cuentaElegida !== null && cuentas.some((c) => c.id === cuentaElegida) ? cuentaElegida : cuentaInicial;
+  const categoriaId = categoriaElegida ?? sugerida?.id ?? '';
+  const moneda = cuentas.find((c) => c.id === cuentaId)?.moneda ?? 'UYU';
+  const hayTexto = formatCantidad(hay, producto.unidad);
+
+  const onSave = async () => {
+    const id = await registrarStock(producto.id, {
+      tipo,
+      cantidad: leerCantidad(cantidad, producto.unidad, esAjuste),
+      fecha,
+      nota,
+      plata: conPlata ? { importe: leerImporte(importe), cuentaId, categoriaId: categoriaId || null } : null,
+    });
+    closeSaved();
+    const texto = esAjuste ? 'Stock ajustado' : `${TITULOS[tipo]} guardada${conPlata ? (esCompra ? ' con su gasto' : ' con su ingreso') : ''}`;
+    show(texto, () => borrarStock(id));
+  };
+
+  return (
+    <FormSheet title={`${TITULOS[tipo]} · ${producto.nombre}`} onSave={onSave}>
+      <p className="hint">
+        Hay <strong>{hayTexto}</strong>
+        {esAjuste ? '. Contá lo que tenés y escribí cuánto hay: la app guarda la diferencia.' : '.'}
+      </p>
+      <CantidadField
+        label={esAjuste ? '¿Cuánto hay al contar?' : esCompra ? '¿Cuánto entra?' : '¿Cuánto sale?'}
+        value={cantidad}
+        onChange={setCantidad}
+        unidad={producto.unidad}
+      />
+      {!esAjuste && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={conPlata} onChange={(e) => setConPlata(e.target.checked)} disabled={cuentas.length === 0} />
+            <span>
+              {esCompra ? 'Anotar también el gasto' : 'Anotar también el ingreso'}
+              <br />
+              <span className="row-sub">
+                {cuentas.length === 0
+                  ? 'Para anotar la plata, primero creá una cuenta en Cuentas.'
+                  : esCompra
+                    ? 'Desmarcalo si ya lo cargaste como gasto o si no la pagaste.'
+                    : 'Desmarcalo si ya lo cargaste como ingreso o si no la cobraste.'}
+              </span>
+            </span>
+          </label>
+          {conPlata && (
+            <>
+              <AmountField
+                label={esCompra ? 'Total pagado' : 'Total cobrado'}
+                value={importe}
+                onChange={setImporte}
+                tone={esCompra ? 'expense' : 'income'}
+                currency={moneda}
+              />
+              <Field label={esCompra ? 'Cuenta' : 'Cuenta que recibe'}>
+                <select className="input" value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
+                  {cuentas.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nombre}
+                      {c.moneda === 'USD' ? ' (USD)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Categoría">
+                <select className="input" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
+                  <option value="">Sin categoría</option>
+                  {deClase.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </>
+          )}
+        </>
+      )}
+      <Field label="Fecha">
+        <input className="input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} required />
+      </Field>
+      <Field label="Nota (opcional)">
+        <input
+          className="input"
+          autoComplete="off"
+          value={nota}
+          onChange={(e) => setNota(e.target.value)}
+          placeholder={esAjuste ? 'Por ejemplo: se venció, conteo de fin de mes' : esCompra ? 'Por ejemplo: proveedor' : 'Por ejemplo: cliente'}
+        />
+      </Field>
+    </FormSheet>
+  );
+}
+
+/* ---------- Detalle de un movimiento de stock ---------- */
+
+/** Ver un movimiento de stock y borrarlo. Para corregirlo: borrar y cargarlo de nuevo. */
+export function StockMovSheet({ id }: { id?: string }) {
+  const { closeSaved, replace } = useSheets();
+  const { show } = useToast();
+  const mov = useMovimientoStock(id);
+  const producto = useProducto(mov?.productoId);
+  const plata = useMovimiento(mov?.movimientoId ?? undefined);
+  const cuentas = useCuentas(mov?.perfilId);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (mov === undefined || producto === undefined || plata === undefined || cuentas === undefined) return null;
+  if (!mov || mov.borrado || !producto) {
+    return (
+      <Sheet title="Movimiento de stock">
+        <p className="hint">Este movimiento ya no existe.</p>
+      </Sheet>
+    );
+  }
+  const titulo = TITULOS[mov.tipo];
+  const cantidad = `${mov.cantidad > 0 ? '+' : '−'}${formatCantidad(Math.abs(mov.cantidad), producto.unidad)}`;
+  const plataVigente = plata && !plata.borrado ? plata : null;
+  const cuenta = plataVigente ? cuentas.find((c) => c.id === plataVigente.cuentaId) : undefined;
+
+  const borrar = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await borrarStock(mov.id);
+      closeSaved();
+      show(plataVigente ? `${titulo} borrada, con su ${plataVigente.clase}` : `${titulo} borrada`, () => deshacerBorrarStock(mov.id));
+    } catch (e) {
+      setError(e instanceof ErrorDeDatos ? e.message : 'No se pudo borrar. Probá de nuevo.');
+      if (!(e instanceof ErrorDeDatos)) console.error(e);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      title={`${titulo} · ${producto.nombre}`}
+      footer={
+        <>
+          <button type="button" className="btn btn-danger" onClick={borrar} disabled={busy}>
+            Borrar
+          </button>
+          <button type="button" className="btn btn-primary" onClick={closeSaved}>
+            Listo
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <p className="kpi-value num">{cantidad}</p>
+        <p className="hint">
+          {formatDate(mov.fecha)}
+          {mov.nota ? ` · ${mov.nota}` : ''}
+        </p>
+        {plataVigente ? (
+          <div className="sugerencia">
+            <span>
+              Se anotó {plataVigente.clase === 'gasto' ? 'un gasto' : 'un ingreso'} de {formatMoney(plataVigente.importe, cuenta?.moneda)}
+              {cuenta ? ` en ${cuenta.nombre}` : ''}.
+            </span>
+            <button type="button" className="btn chip" onClick={() => replace(plataVigente.clase, plataVigente.id)}>
+              Ver {plataVigente.clase}
+            </button>
+          </div>
+        ) : (
+          mov.tipo !== 'ajuste' && <p className="hint">No se anotó plata con este movimiento.</p>
+        )}
+        <p className="hint">
+          {plataVigente
+            ? `Para corregirlo, borralo y cargalo de nuevo. Borrar quita también ${plataVigente.clase === 'gasto' ? 'el gasto' : 'el ingreso'}, y podés deshacerlo.`
+            : 'Para corregirlo, borralo y cargalo de nuevo. Podés deshacerlo.'}
+        </p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </Sheet>
+  );
+}
