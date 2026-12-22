@@ -1150,3 +1150,14 @@ details.more summary::-webkit-details-marker {
 .check .row-sub {
   font-weight: 400;
 }
+
+/* Ficha de producto: Compra, Uso, Venta y Ajuste en una fila en la compu y de a dos en el celular. */
+.quick-actions.cuatro {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+@media (min-width: 900px) {
+  .quick-actions.cuatro {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}

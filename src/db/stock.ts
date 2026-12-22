@@ -102,7 +102,14 @@ export async function archivarProducto(id: string, archivado = true, db: BaseFin
 }
 
 /** La plata que se anota en el mismo paso: el gasto de una compra o el ingreso de una venta. */
-export type PlataStock = { importe: number; cuentaId: string; categoriaId: string | null };
+export type PlataStock = {
+  importe: number;
+  cuentaId: string;
+  categoriaId: string | null;
+  /** Si se carga desde «Nuevo gasto»: el concepto y la descripción que escribió. Sin él, «Compra de Harina (10 kg)». */
+  concepto?: string;
+  descripcion?: string;
+};
 
 export type DatosStock = {
   tipo: TipoStock;
@@ -126,13 +133,15 @@ const SIN_STOCK = (disponible: number, unidad: string) =>
  * Devuelve el id del movimiento de stock.
  */
 export async function registrarStock(productoId: string, datos: DatosStock, db: BaseFinanzas = dbPorDefecto): Promise<string> {
-  if (datos.tipo !== 'compra' && datos.tipo !== 'venta' && datos.tipo !== 'ajuste') throw new ErrorDeDatos('Tipo de movimiento desconocido.');
+  if (!['compra', 'uso', 'venta', 'ajuste'].includes(datos.tipo)) throw new ErrorDeDatos('Tipo de movimiento desconocido.');
   const esAjuste = datos.tipo === 'ajuste';
   const cantidad = datos.cantidad;
   if (!Number.isSafeInteger(cantidad) || cantidad < (esAjuste ? 0 : 1) || cantidad > MAX_CANTIDAD) {
     throw new ErrorDeDatos(esAjuste ? 'Escribí cuánto hay al contar.' : 'Revisá la cantidad: tiene que ser mayor que cero.');
   }
   if (esAjuste && datos.plata) throw new ErrorDeDatos('Un ajuste no mueve plata.');
+  // El uso no mueve plata: lo que se gastó se anotó al comprar.
+  if (datos.tipo === 'uso' && datos.plata) throw new ErrorDeDatos('El uso no mueve plata: el gasto se anota en la compra.');
   const nota = texto(datos.nota, 'la nota');
   const dia = fecha(datos.fecha);
   const id = crypto.randomUUID();
@@ -145,7 +154,7 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
 
     let conSigno: number;
     if (datos.tipo === 'compra') conSigno = cantidad;
-    else if (datos.tipo === 'venta') {
+    else if (datos.tipo === 'venta' || datos.tipo === 'uso') {
       if (cantidad > actual) throw new ErrorDeDatos(SIN_STOCK(actual, producto.unidad));
       conSigno = -cantidad;
     } else {
@@ -156,7 +165,8 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
     let movimientoId: string | null = null;
     if (datos.plata) {
       const clase = datos.tipo === 'compra' ? 'gasto' : 'ingreso';
-      const concepto = `${datos.tipo === 'compra' ? 'Compra' : 'Venta'} de ${producto.nombre} (${formatCantidad(cantidad, producto.unidad)})`;
+      const concepto =
+        datos.plata.concepto?.trim() || `${datos.tipo === 'compra' ? 'Compra' : 'Venta'} de ${producto.nombre} (${formatCantidad(cantidad, producto.unidad)})`;
       const validos = await validarMovimiento(db, producto.perfilId, {
         clase,
         cuentaId: datos.plata.cuentaId,
@@ -164,6 +174,7 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
         fecha: dia,
         concepto,
         categoriaId: datos.plata.categoriaId,
+        descripcion: datos.plata.descripcion,
         observaciones: nota,
       });
       movimientoId = crypto.randomUUID();

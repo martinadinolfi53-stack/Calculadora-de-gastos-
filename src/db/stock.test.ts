@@ -52,14 +52,17 @@ describe('cantidades', () => {
   it('no acepta decimales en lo que se cuenta de a uno', () => {
     expect(parseCantidad('3', 'unidad')).toBe(3000);
     expect(parseCantidad('2,5', 'unidad')).toBeNull();
-    expect(parseCantidad('2,5', 'docena')).toBe(2500); // escrita a mano: acepta decimales
+    expect(parseCantidad('2,5', 'bolsa')).toBe(2500); // escrita a mano: acepta decimales
+    expect(parseCantidad('2,5', 'maple')).toBeNull();
+    expect(parseCantidad('1,5', 'docena')).toBe(1500);
   });
 
   it('muestra la cantidad con su unidad', () => {
     expect(formatCantidad(1500, 'kg')).toBe('1,5 kg');
     expect(formatCantidad(1000, 'unidad')).toBe('1 unidad');
     expect(formatCantidad(12000, 'unidad')).toBe('12 unidades');
-    expect(formatCantidad(2000, 'docena')).toBe('2 docena');
+    expect(formatCantidad(2000, 'bolsa')).toBe('2 bolsa');
+    expect(formatCantidad(30000, 'feta')).toBe('30 fetas');
   });
 });
 
@@ -136,6 +139,31 @@ describe('movimientos de stock', () => {
     await expect(
       registrarStock(harina, { tipo: 'ajuste', cantidad: 1000, fecha: HOY, plata: { importe: 1, cuentaId, categoriaId: null } }, db),
     ).rejects.toThrow('no mueve plata');
+  });
+
+  it('uso: resta stock sin mover plata', async () => {
+    const { cuentaId, harina } = await negocio();
+    await registrarStock(harina, { tipo: 'compra', cantidad: 5000, fecha: HOY }, db);
+    await registrarStock(harina, { tipo: 'uso', cantidad: 1500, fecha: HOY, nota: 'Producción del día' }, db);
+    expect(await stockDe(harina)).toBe(3500);
+    await expect(registrarStock(harina, { tipo: 'uso', cantidad: 4000, fecha: HOY }, db)).rejects.toThrow('No alcanza');
+    await expect(
+      registrarStock(harina, { tipo: 'uso', cantidad: 100, fecha: HOY, plata: { importe: 1, cuentaId, categoriaId: null } }, db),
+    ).rejects.toThrow('no mueve plata');
+  });
+
+  it('compra cargada desde «Nuevo gasto»: guarda el concepto que escribió', async () => {
+    const { cuentaId, harina } = await negocio();
+    await registrarStock(
+      harina,
+      { tipo: 'compra', cantidad: 25_000, fecha: HOY, plata: { importe: 90_000, cuentaId, categoriaId: null, concepto: 'Molino Florida', descripcion: 'Factura 123' } },
+      db,
+    );
+    const [gasto] = await db.movimientos.toArray();
+    expect(gasto.concepto).toBe('Molino Florida');
+    expect(gasto.descripcion).toBe('Factura 123');
+    expect(gasto.stockId).toBeTruthy();
+    expect(await stockDe(harina)).toBe(25_000);
   });
 
   it('avisa cuando queda poco', async () => {

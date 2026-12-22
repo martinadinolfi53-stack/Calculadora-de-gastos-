@@ -21,6 +21,9 @@ export const UNIDADES: DefUnidad[] = [
   { id: 'ml', singular: 'ml', plural: 'ml', entera: false },
   { id: 'm', singular: 'metro', plural: 'metros', entera: false },
   { id: 'cm', singular: 'cm', plural: 'cm', entera: false },
+  { id: 'feta', singular: 'feta', plural: 'fetas', entera: true },
+  { id: 'maple', singular: 'maple', plural: 'maples', entera: true },
+  { id: 'docena', singular: 'docena', plural: 'docenas', entera: false },
   { id: 'caja', singular: 'caja', plural: 'cajas', entera: true },
   { id: 'paquete', singular: 'paquete', plural: 'paquetes', entera: true },
 ];

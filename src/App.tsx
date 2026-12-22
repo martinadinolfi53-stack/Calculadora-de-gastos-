@@ -86,6 +86,8 @@ function CurrentSheet({ name, id }: { name: SheetName; id?: string }) {
       return <ProductoForm id={id} />;
     case 'stock-compra':
       return <StockForm tipo="compra" productoId={id} />;
+    case 'stock-uso':
+      return <StockForm tipo="uso" productoId={id} />;
     case 'stock-venta':
       return <StockForm tipo="venta" productoId={id} />;
     case 'stock-ajuste':

@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpFromLine, Boxes, ChevronRight, ClipboardCheck, Pencil, Plus, SearchX, TriangleAlert } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Boxes, ChefHat, ChevronRight, ClipboardCheck, Pencil, Plus, SearchX, TriangleAlert } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, Section, TopBar } from '../components/ui';
 import { porId } from '../components/movimientos';
@@ -109,6 +109,7 @@ export function Stock() {
 
 const TIPOS = {
   compra: { titulo: 'Compra', icono: ArrowDownToLine },
+  uso: { titulo: 'Uso', icono: ChefHat },
   venta: { titulo: 'Venta', icono: ArrowUpFromLine },
   ajuste: { titulo: 'Ajuste', icono: ClipboardCheck },
 } as const;
@@ -178,12 +179,18 @@ export function DetalleProducto({ id }: { id: string }) {
           Está archivado: no acepta movimientos nuevos. Para usarlo de nuevo, tocá el lápiz y desarchivalo.
         </p>
       ) : (
-        <div className="quick-actions" style={{ marginTop: 16 }}>
+        <div className="quick-actions cuatro" style={{ marginTop: 16 }}>
           <button type="button" className="quick glass" onClick={() => open('stock-compra', id)}>
             <span className="quick-icon expense" aria-hidden="true">
               <ArrowDownToLine size={22} />
             </span>
             Compra
+          </button>
+          <button type="button" className="quick glass" onClick={() => open('stock-uso', id)}>
+            <span className="quick-icon expense" aria-hidden="true">
+              <ChefHat size={22} />
+            </span>
+            Uso
           </button>
           <button type="button" className="quick glass" onClick={() => open('stock-venta', id)}>
             <span className="quick-icon income" aria-hidden="true">
@@ -233,7 +240,7 @@ export function DetalleProducto({ id }: { id: string }) {
           </div>
         ) : (
           <p className="hint" style={{ margin: '0 4px' }}>
-            Todavía no tiene movimientos. Empezá con una compra o, si ya tenés mercadería, con un ajuste que diga cuánto hay.
+            Todavía no tiene movimientos. Empezá con una compra (también podés cargarla desde «Nuevo gasto») o, si ya tenés mercadería, con un ajuste que diga cuánto hay.
           </p>
         )}
       </Section>

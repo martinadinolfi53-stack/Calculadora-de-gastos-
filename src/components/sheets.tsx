@@ -15,6 +15,7 @@ export type SheetName =
   | 'selector-perfil'
   | 'producto'
   | 'stock-compra'
+  | 'stock-uso'
   | 'stock-venta'
   | 'stock-ajuste'
   | 'stock-mov';

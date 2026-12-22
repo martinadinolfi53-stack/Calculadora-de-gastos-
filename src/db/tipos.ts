@@ -114,8 +114,8 @@ export type Producto = Registro & {
   archivado: boolean;
 };
 
-/** Compra (entra), venta (sale) o ajuste por conteo, pérdida o rotura (entra o sale). */
-export type TipoStock = 'compra' | 'venta' | 'ajuste';
+/** Compra (entra), uso o consumo (sale sin plata), venta (sale) o ajuste por conteo, pérdida o rotura (entra o sale). */
+export type TipoStock = 'compra' | 'uso' | 'venta' | 'ajuste';
 
 export type MovimientoStock = Registro & {
   perfilId: string;
