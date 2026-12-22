@@ -3,7 +3,7 @@
 
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './base';
-import type { Categoria, Cuenta, Movimiento, Perfil } from './tipos';
+import type { Categoria, Cuenta, Movimiento, Perfil, Programado, Vencimiento } from './tipos';
 
 const vigente = (r: { borrado: string | null }) => r.borrado === null;
 const porNombre = (a: { nombre: string }, b: { nombre: string }) => a.nombre.localeCompare(b.nombre, 'es');
@@ -78,11 +78,40 @@ export function useUltimaCuenta(perfilId: string | undefined): string | null | u
   );
 }
 
+/** Gastos fijos e ingresos recurrentes vigentes del perfil. */
+export function useProgramados(perfilId: string | undefined): Programado[] | undefined {
+  return useLiveQuery(
+    async () =>
+      perfilId
+        ? (await db.programados.where('perfilId').equals(perfilId).toArray()).filter((p) => vigente(p) && !p.archivado).sort(porNombre)
+        : [],
+    [perfilId],
+  );
+}
+
+/** Todos los vencimientos guardados del perfil (pendientes, pagados y omitidos). */
+export function useVencimientos(perfilId: string | undefined): Vencimiento[] | undefined {
+  return useLiveQuery(
+    async () => (perfilId ? (await db.vencimientos.where('perfilId').equals(perfilId).toArray()).filter(vigente) : []),
+    [perfilId],
+  );
+}
+
+export function useProgramado(id: string | undefined): Programado | null | undefined {
+  return useLiveQuery(async () => (id ? ((await db.programados.get(id)) ?? null) : null), [id]);
+}
+
+export function useVencimiento(id: string | undefined): Vencimiento | null | undefined {
+  return useLiveQuery(async () => (id ? ((await db.vencimientos.get(id)) ?? null) : null), [id]);
+}
+
 export type DatosPerfil = {
   perfil: Perfil | null;
   cuentas: Cuenta[];
   categorias: Categoria[];
   movimientos: Movimiento[];
+  programados: Programado[];
+  vencimientos: Vencimiento[];
 };
 
 /** Todo lo del perfil activo junto. undefined mientras carga. */
@@ -91,6 +120,17 @@ export function useDatosPerfilActivo(): DatosPerfil | undefined {
   const cuentas = useCuentas(perfil?.id);
   const categorias = useCategorias(perfil?.id);
   const movimientos = useMovimientos(perfil?.id);
-  if (perfil === undefined || cuentas === undefined || categorias === undefined || movimientos === undefined) return undefined;
-  return { perfil, cuentas, categorias, movimientos };
+  const programados = useProgramados(perfil?.id);
+  const vencimientos = useVencimientos(perfil?.id);
+  if (
+    perfil === undefined ||
+    cuentas === undefined ||
+    categorias === undefined ||
+    movimientos === undefined ||
+    programados === undefined ||
+    vencimientos === undefined
+  ) {
+    return undefined;
+  }
+  return { perfil, cuentas, categorias, movimientos, programados, vencimientos };
 }

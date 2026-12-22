@@ -7,7 +7,8 @@ import { navigate } from '../lib/router';
 import { formatMoney } from '../lib/money';
 import type { Currency } from '../lib/money';
 import { monthOf, todayISO } from '../lib/dates';
-import { ordenarRecientes, resumenPorMoneda } from '../lib/saldos';
+import { ordenarRecientes, pendientesHasta, proyeccionPorMoneda, resumenPorMoneda } from '../lib/saldos';
+import { FilaVencimiento } from '../components/vencimientos';
 import type { Resumen } from '../lib/saldos';
 
 // Sin cuentas todavía no hay saldos que calcular: se muestra «—» en vez de inventar un $ 0.
@@ -24,6 +25,18 @@ export function Inicio() {
   const otras = [...resumen.entries()].filter(([m]) => m !== moneda);
   const valor = (cents: number | undefined) => (cents === undefined ? NO_DATA : formatMoney(cents, moneda));
   const ultimos = datos ? [...datos.movimientos].sort(ordenarRecientes).slice(0, 5) : [];
+
+  // Lo pendiente hasta fin de mes (incluye lo vencido) para el saldo proyectado.
+  const hoy = todayISO();
+  const cuentas = porId(datos?.cuentas);
+  const programados = porId(datos?.programados);
+  const pendientes = datos ? pendientesHasta(datos.programados, datos.vencimientos, `${monthOf(hoy)}-31`) : [];
+  const proyeccion = proyeccionPorMoneda(resumen, pendientes, (id) => cuentas.get(id)?.moneda).get(moneda);
+  const hayFijos = Boolean(datos && datos.programados.length > 0);
+  const proximos = (datos?.vencimientos ?? [])
+    .filter((v) => v.estado === 'pendiente' && programados.has(v.programadoId))
+    .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0))
+    .slice(0, 4);
 
   return (
     <>
@@ -55,13 +68,19 @@ export function Inicio() {
         </div>
         <div className="kpi glass projected">
           <span className="kpi-label">Saldo proyectado · estimado</span>
-          <span className="kpi-value num">≈ {NO_DATA}</span>
-          <span className="kpi-note">Llega con los gastos fijos</span>
+          <span className="kpi-value num">≈ {valor(proyeccion?.saldoProyectado)}</span>
+          <span className="kpi-note">A fin de mes, si pagás y cobrás lo pendiente</span>
         </div>
         <div className="kpi glass">
           <span className="kpi-label">Pendientes del mes</span>
-          <span className="kpi-value num">{NO_DATA}</span>
-          <span className="kpi-note">Llega con los gastos fijos</span>
+          <span className="kpi-value num">{valor(proyeccion?.gastosPendientes)}</span>
+          <span className="kpi-note">
+            {proyeccion && proyeccion.ingresosPendientes > 0
+              ? `Por cobrar: ${formatMoney(proyeccion.ingresosPendientes, moneda)}`
+              : hayFijos
+                ? 'Gastos fijos sin pagar'
+                : 'Agregá tus gastos fijos'}
+          </span>
         </div>
       </div>
 
@@ -116,17 +135,35 @@ export function Inicio() {
         </Section>
       )}
 
-      <Section title="Próximos vencimientos">
-        <EmptyState
-          icon={CalendarClock}
-          title="Nada por pagar"
-          text="Agregá tus gastos fijos, como UTE, OSE o el alquiler, y acá vas a ver cuándo vence cada uno."
-          action={
-            <button type="button" className="btn" onClick={() => open('fijo-gasto')}>
-              Agregar gasto fijo
-            </button>
-          }
-        />
+      <Section
+        title="Próximos vencimientos"
+        action={
+          hayFijos ? (
+            <a className="btn chip" href="#/fijos">
+              Ver todos
+            </a>
+          ) : undefined
+        }
+      >
+        {proximos.length > 0 ? (
+          <div className="list glass">
+            {proximos.map((v) => {
+              const p = programados.get(v.programadoId)!;
+              return <FilaVencimiento key={v.id} venc={v} programado={p} moneda={cuentas.get(p.cuentaId)?.moneda} hoy={hoy} />;
+            })}
+          </div>
+        ) : (
+          <EmptyState
+            icon={CalendarClock}
+            title="Nada por pagar"
+            text="Agregá tus gastos fijos, como UTE, OSE o el alquiler, y acá vas a ver cuándo vence cada uno."
+            action={
+              <button type="button" className="btn" onClick={() => open('fijo-gasto')}>
+                Agregar gasto fijo
+              </button>
+            }
+          />
+        )}
       </Section>
 
       <Section

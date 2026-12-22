@@ -1,7 +1,8 @@
 // Cálculos de dinero: funciones puras, sin base de datos ni pantalla, para poder probarlas.
 // La fuente de verdad son los movimientos: los saldos se calculan, nunca se guardan.
 
-import type { Cuenta, Movimiento } from '../db/tipos';
+import type { Cuenta, Movimiento, Programado, Vencimiento } from '../db/tipos';
+import { siguienteDespues } from './recurrencias';
 import type { Currency } from './money';
 import { monthOf } from './dates';
 import type { Periodo } from './dates';
@@ -141,4 +142,77 @@ export function netoPorMoneda(movimientos: Movimiento[], monedaDe: (m: Movimient
     totales.set(moneda, (totales.get(moneda) ?? 0) + efecto(m));
   }
   return totales;
+}
+
+export type Pendiente = {
+  programado: Programado;
+  fecha: string;
+  importe: number;
+  /** null si es un vencimiento futuro calculado al vuelo (todavía no guardado). */
+  vencimientoId: string | null;
+};
+
+/**
+ * Lo pendiente de cada fijo vigente hasta una fecha (inclusive): los vencimientos guardados
+ * sin resolver y, para proyectar, los siguientes calculados sin guardarlos.
+ */
+export function pendientesHasta(programados: Programado[], vencimientos: Vencimiento[], hasta: string): Pendiente[] {
+  const porProgramado = new Map<string, Vencimiento[]>();
+  for (const v of vencimientos) {
+    if (v.borrado) continue;
+    const lista = porProgramado.get(v.programadoId) ?? [];
+    lista.push(v);
+    porProgramado.set(v.programadoId, lista);
+  }
+  const resultado: Pendiente[] = [];
+  for (const p of programados) {
+    if (p.borrado || p.archivado) continue;
+    const vencs = porProgramado.get(p.id) ?? [];
+    let ultima: string | undefined;
+    for (const v of vencs) {
+      if (!ultima || v.fecha > ultima) ultima = v.fecha;
+      if (v.estado === 'pendiente' && v.fecha <= hasta) {
+        resultado.push({ programado: p, fecha: v.fecha, importe: v.importe, vencimientoId: v.id });
+      }
+    }
+    // Los siguientes (por ejemplo, las otras semanas de un gasto semanal) se calculan sin guardarse.
+    let fecha = ultima ? siguienteDespues(p.fechaAncla, p.frecuencia, ultima) : p.fechaAncla;
+    for (let i = 0; fecha <= hasta && i < 400; i++) {
+      resultado.push({ programado: p, fecha, importe: p.importe, vencimientoId: null });
+      fecha = siguienteDespues(p.fechaAncla, p.frecuencia, fecha);
+    }
+  }
+  return resultado.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+}
+
+export type Proyeccion = {
+  gastosPendientes: number;
+  ingresosPendientes: number;
+  /** Saldo real + ingresos pendientes − gastos pendientes − deuda de tarjetas. Es una estimación. */
+  saldoProyectado: number;
+};
+
+/** Proyección por moneda (la de la cuenta habitual de cada fijo), sin convertir entre monedas. */
+export function proyeccionPorMoneda(
+  resumen: Map<Currency, Resumen>,
+  pendientes: Pendiente[],
+  monedaDeCuenta: (cuentaId: string) => Currency | undefined,
+): Map<Currency, Proyeccion> {
+  const proy = new Map<Currency, Proyeccion>();
+  for (const [moneda, r] of resumen) {
+    proy.set(moneda, { gastosPendientes: 0, ingresosPendientes: 0, saldoProyectado: r.saldoReal - r.deudaTarjetas });
+  }
+  for (const p of pendientes) {
+    const moneda = monedaDeCuenta(p.programado.cuentaId);
+    const actual = moneda && proy.get(moneda);
+    if (!actual) continue;
+    if (p.programado.sentido === 'gasto') {
+      actual.gastosPendientes += p.importe;
+      actual.saldoProyectado -= p.importe;
+    } else {
+      actual.ingresosPendientes += p.importe;
+      actual.saldoProyectado += p.importe;
+    }
+  }
+  return proy;
 }

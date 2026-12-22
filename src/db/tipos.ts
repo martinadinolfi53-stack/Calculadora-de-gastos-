@@ -1,4 +1,5 @@
 import type { Currency } from '../lib/money';
+import type { Frecuencia, Periodicidad } from '../lib/recurrencias';
 
 // Campos que llevan todas las tablas (salvo Configuración) para un sync futuro:
 // id único, cuándo se creó y modificó, y marca de borrado lógico.
@@ -61,6 +62,43 @@ export type Movimiento = Registro & {
   categoriaId: string | null;
   descripcion: string;
   observaciones: string;
+  /** Si es el pago de un gasto fijo (o el cobro de un ingreso recurrente): de cuál y de qué vencimiento. */
+  programadoId?: string | null;
+  vencimientoId?: string | null;
+};
+
+/** Gasto fijo (sentido gasto) o ingreso recurrente (sentido ingreso). Nunca mueve saldos por sí solo. */
+export type Programado = Registro & {
+  perfilId: string;
+  sentido: ClaseMovimiento;
+  nombre: string;
+  /** Centésimos: importe estimado de cada vencimiento. */
+  importe: number;
+  /** Cuenta habitual: la que se propone al confirmar. */
+  cuentaId: string;
+  categoriaId: string | null;
+  periodicidad: Periodicidad;
+  frecuencia: Frecuencia;
+  /** AAAA-MM-DD: desde acá se calculan todos los vencimientos. */
+  fechaAncla: string;
+  observaciones: string;
+  archivado: boolean;
+};
+
+/** «Vencido» no se guarda: es un pendiente con fecha pasada. */
+export type EstadoVencimiento = 'pendiente' | 'pagado' | 'omitido';
+
+export type Vencimiento = Registro & {
+  programadoId: string;
+  perfilId: string;
+  /** AAAA-MM-DD */
+  fecha: string;
+  /** Centésimos esperados. Lo realmente pagado está en el movimiento. */
+  importe: number;
+  /** Nombre al momento: si después se renombra el fijo, el historial no cambia. */
+  nombre: string;
+  estado: EstadoVencimiento;
+  movimientoId: string | null;
 };
 
 export type Config = { clave: string; valor: string };

@@ -14,12 +14,24 @@ import {
   usePerfil,
   usePerfilActivo,
   usePerfiles,
+  useProgramado,
+  useProgramados,
   useUltimaCuenta,
+  useVencimiento,
+  useVencimientos,
 } from '../db/consultas';
 import {
   ErrorDeDatos,
   borrarMovimiento,
+  borrarProgramado,
+  confirmarVencimiento,
   crearCuenta,
+  crearProgramado,
+  deshacerBorrarProgramado,
+  editarProgramado,
+  omitirVencimiento,
+  proximoPendiente,
+  reabrirVencimiento,
   crearPerfil,
   deshacerBorrado,
   editarCuenta,
@@ -28,11 +40,14 @@ import {
   elegirPerfilActivo,
   registrarMovimiento,
 } from '../db/servicios';
-import type { DatosMovimiento } from '../db/servicios';
-import type { Categoria, Cuenta, Movimiento, Perfil, TipoCuenta } from '../db/tipos';
+import type { DatosMovimiento, DatosProgramado } from '../db/servicios';
+import type { Categoria, Cuenta, Movimiento, Perfil, Programado, TipoCuenta, Vencimiento } from '../db/tipos';
+import { PERIODICIDADES } from '../lib/recurrencias';
+import type { Periodicidad, Unidad } from '../lib/recurrencias';
+import { navigate } from '../lib/router';
 import type { Currency } from '../lib/money';
 import { parseAmount } from '../lib/money';
-import { todayISO } from '../lib/dates';
+import { addDays, formatDate, todayISO } from '../lib/dates';
 
 type FormSheetProps = {
   title: string;
@@ -43,6 +58,10 @@ type FormSheetProps = {
   onDelete?: () => Promise<void>;
   /** Para hojas que todavía no guardan: en qué entrega se habilita «Guardar». */
   pendiente?: string;
+  /** Texto del botón principal; por defecto «Guardar». */
+  guardar?: string;
+  /** Otra acción en el lugar de «Borrar», por ejemplo «Omitir». */
+  secundaria?: { label: string; action: () => Promise<void> };
 };
 
 /**
@@ -50,7 +69,7 @@ type FormSheetProps = {
  * así al cerrarlo se pregunta antes de descartar. Guardar se bloquea mientras guarda,
  * para que dos toques seguidos no creen dos registros.
  */
-function FormSheet({ title, children, onSave, onDelete, pendiente }: FormSheetProps) {
+function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Guardar', secundaria }: FormSheetProps) {
   const { requestClose, setDirty } = useSheets();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,12 +96,17 @@ function FormSheet({ title, children, onSave, onDelete, pendiente }: FormSheetPr
   return (
     <Sheet
       title={title}
-      footerClass={onDelete ? 'with-delete' : undefined}
+      footerClass={onDelete || secundaria ? 'with-delete' : undefined}
       footer={
         <>
           {onDelete && (
             <button type="button" className="btn btn-danger" onClick={() => run(onDelete)} disabled={busy}>
               Borrar
+            </button>
+          )}
+          {secundaria && (
+            <button type="button" className="btn" onClick={() => run(secundaria.action)} disabled={busy}>
+              {secundaria.label}
             </button>
           )}
           <button type="button" className="btn" onClick={requestClose}>
@@ -95,7 +119,7 @@ function FormSheet({ title, children, onSave, onDelete, pendiente }: FormSheetPr
             disabled={!onSave || busy}
             aria-describedby={pendiente ? `${formId}-aviso` : undefined}
           >
-            {busy ? 'Guardando…' : 'Guardar'}
+            {busy ? 'Guardando…' : guardar}
           </button>
         </>
       }
@@ -173,9 +197,20 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
   const cuentas = useCuentas(perfilId);
   const categorias = useCategorias(perfilId);
   const ultima = useUltimaCuenta(perfilId);
+  // Solo al cargar uno nuevo: fijos pendientes del mismo tipo que podrían ser este mismo movimiento.
+  const vencimientos = useVencimientos(id ? undefined : perfilId);
+  const programados = useProgramados(id ? undefined : perfilId);
   const title = `${id ? 'Editar' : 'Nuevo'} ${tipo}`;
 
-  if (activo === undefined || movimiento === undefined || cuentas === undefined || categorias === undefined || ultima === undefined) {
+  if (
+    activo === undefined ||
+    movimiento === undefined ||
+    cuentas === undefined ||
+    categorias === undefined ||
+    ultima === undefined ||
+    vencimientos === undefined ||
+    programados === undefined
+  ) {
     return null; // Cargando: es cuestión de milisegundos.
   }
   if (id && (!movimiento || movimiento.borrado)) {
@@ -190,8 +225,15 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
 
   const cuentaInicial =
     movimiento?.cuentaId ?? (cuentas.some((c) => c.id === ultima) ? ultima! : cuentas[0].id);
+  const vigentes = new Map(programados.filter((p) => p.sentido === tipo).map((p) => [p.id, p]));
+  const enUnaSemana = addDays(todayISO(), 7);
+  const sugeridos = vencimientos
+    .filter((v) => v.estado === 'pendiente' && vigentes.has(v.programadoId) && v.fecha <= enUnaSemana)
+    .sort((a, b) => (a.fecha < b.fecha ? -1 : 1))
+    .slice(0, 2);
   return (
     <MovimientoCampos
+      sugeridos={sugeridos}
       tipo={movimiento?.clase ?? tipo}
       perfilId={perfilId}
       movimiento={movimiento ?? undefined}
@@ -209,10 +251,11 @@ type CamposProps = {
   cuentas: Cuenta[];
   categorias: Categoria[];
   cuentaInicial: string;
+  sugeridos: Vencimiento[];
 };
 
-function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cuentaInicial }: CamposProps) {
-  const { closeSaved } = useSheets();
+function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cuentaInicial, sugeridos }: CamposProps) {
+  const { closeSaved, replace } = useSheets();
   const { show } = useToast();
   const esGasto = tipo === 'gasto';
   const nombre = esGasto ? 'Gasto' : 'Ingreso';
@@ -259,6 +302,17 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
 
   return (
     <FormSheet title={`${movimiento ? 'Editar' : 'Nuevo'} ${tipo}`} onSave={onSave} onDelete={onDelete}>
+      {/* Para no registrar dos veces lo mismo: si es un fijo pendiente, mejor confirmarlo desde ahí. */}
+      {sugeridos.map((v) => (
+        <div key={v.id} className="sugerencia">
+          <span>
+            ¿Es {esGasto ? 'el pago de' : ''} «{v.nombre}» del {formatDate(v.fecha)}?
+          </span>
+          <button type="button" className="btn chip" onClick={() => replace('confirmar', v.id)}>
+            {esGasto ? 'Sí, pagarlo' : 'Sí, cobrarlo'}
+          </button>
+        </div>
+      ))}
       <AmountField label="Importe" value={importe} onChange={setImporte} tone={esGasto ? 'expense' : 'income'} currency={moneda} />
       <Field label={esGasto ? 'Establecimiento o concepto' : 'Origen o concepto'}>
         <input
@@ -385,35 +439,135 @@ export function TransferenciaForm() {
   );
 }
 
-const PERIODICIDADES = [
-  ['semanal', 'Semanal'],
-  ['quincenal', 'Cada 15 días'],
-  ['mensual', 'Mensual'],
-  ['bimestral', 'Bimestral'],
-  ['trimestral', 'Trimestral'],
-  ['semestral', 'Semestral'],
-  ['anual', 'Anual'],
-  ['personalizado', 'Personalizado'],
-] as const;
+/* ---------- Gastos fijos e ingresos recurrentes ---------- */
 
-export function ProgramadoForm({ sentido }: { sentido: 'gasto' | 'ingreso' }) {
-  const [importe, setImporte] = useState('');
-  const [periodicidad, setPeriodicidad] = useState('mensual');
-  const esGasto = sentido === 'gasto';
+export function ProgramadoForm({ sentido, id }: { sentido: 'gasto' | 'ingreso'; id?: string }) {
+  const activo = usePerfilActivo();
+  const programado = useProgramado(id);
+  const perfilId = id ? programado?.perfilId : activo?.id;
+  const cuentas = useCuentas(perfilId);
+  const categorias = useCategorias(perfilId);
+  const vencimientos = useVencimientos(perfilId);
+  const ultima = useUltimaCuenta(perfilId);
+  const esGasto = (programado?.sentido ?? sentido) === 'gasto';
+  const title = `${id ? 'Editar' : 'Nuevo'} ${esGasto ? 'gasto fijo' : 'ingreso recurrente'}`;
+
+  if (
+    activo === undefined ||
+    programado === undefined ||
+    cuentas === undefined ||
+    categorias === undefined ||
+    vencimientos === undefined ||
+    ultima === undefined
+  ) {
+    return null;
+  }
+  if (id && (!programado || programado.borrado)) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Este {esGasto ? 'gasto fijo' : 'ingreso recurrente'} ya no existe.</p>
+      </Sheet>
+    );
+  }
+  if (!perfilId) return <FaltaAlgo title={title} que="perfil" />;
+  if (cuentas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
+
+  const proximo = programado
+    ? proximoPendiente(vencimientos.filter((v) => v.programadoId === programado.id), todayISO())?.fecha ?? programado.fechaAncla
+    : todayISO();
+  const cuentaInicial = programado?.cuentaId ?? (cuentas.some((c) => c.id === ultima) ? ultima! : cuentas[0].id);
   return (
-    <FormSheet
-      title={esGasto ? 'Nuevo gasto fijo' : 'Nuevo ingreso recurrente'}
-      pendiente="Vista previa: los gastos fijos y los ingresos recurrentes se guardan a partir de la Fase 4."
-    >
+    <ProgramadoCampos
+      title={title}
+      sentido={programado?.sentido ?? sentido}
+      perfilId={perfilId}
+      programado={programado ?? undefined}
+      cuentas={cuentas}
+      categorias={categorias}
+      cuentaInicial={cuentaInicial}
+      proximo={proximo}
+    />
+  );
+}
+
+type ProgramadoCamposProps = {
+  title: string;
+  sentido: 'gasto' | 'ingreso';
+  perfilId: string;
+  programado?: Programado;
+  cuentas: Cuenta[];
+  categorias: Categoria[];
+  cuentaInicial: string;
+  proximo: string;
+};
+
+function ProgramadoCampos({ title, sentido, perfilId, programado, cuentas, categorias, cuentaInicial, proximo: proximoInicial }: ProgramadoCamposProps) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const esGasto = sentido === 'gasto';
+  const nombreTipo = esGasto ? 'Gasto fijo' : 'Ingreso recurrente';
+  const [nombre, setNombre] = useState(programado?.nombre ?? '');
+  const [importe, setImporte] = useState(programado ? importeEditable(programado.importe) : '');
+  const [periodicidad, setPeriodicidad] = useState<Periodicidad>(programado?.periodicidad ?? 'mensual');
+  const [cada, setCada] = useState(String(programado?.frecuencia.cada ?? 1));
+  const [unidad, setUnidad] = useState<Unidad>(programado?.frecuencia.unidad ?? 'meses');
+  const [proximo, setProximo] = useState(proximoInicial);
+  const [cuentaId, setCuentaId] = useState(cuentaInicial);
+  const [categoriaId, setCategoriaId] = useState(programado?.categoriaId ?? '');
+  const [observaciones, setObservaciones] = useState(programado?.observaciones ?? '');
+  const moneda = cuentas.find((c) => c.id === cuentaId)?.moneda ?? 'UYU';
+
+  const datos = (): DatosProgramado => ({
+    sentido,
+    nombre,
+    importe: leerImporte(importe),
+    cuentaId,
+    categoriaId: categoriaId || null,
+    periodicidad,
+    cada: Number(cada),
+    unidad,
+    proximo,
+    observaciones,
+  });
+
+  const onSave = async () => {
+    if (programado) {
+      await editarProgramado(programado.id, datos());
+      closeSaved();
+      show(`${nombreTipo} actualizado`);
+    } else {
+      const nuevo = await crearProgramado(perfilId, datos());
+      closeSaved();
+      show(`${nombreTipo} guardado`, () => borrarProgramado(nuevo));
+    }
+  };
+
+  const onDelete = programado
+    ? async () => {
+        await borrarProgramado(programado.id);
+        closeSaved();
+        navigate('/fijos');
+        show(`${nombreTipo} borrado`, () => deshacerBorrarProgramado(programado.id));
+      }
+    : undefined;
+
+  return (
+    <FormSheet title={title} onSave={onSave} onDelete={onDelete}>
       <Field label="Nombre">
-        <input className="input" autoComplete="off" placeholder={esGasto ? 'Por ejemplo: UTE' : 'Por ejemplo: Sueldo'} />
+        <input
+          className="input"
+          autoComplete="off"
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          placeholder={esGasto ? 'Por ejemplo: UTE, alquiler' : 'Por ejemplo: Sueldo'}
+        />
       </Field>
-      <AmountField label="Importe estimado" value={importe} onChange={setImporte} tone={esGasto ? 'expense' : 'income'} />
+      <AmountField label="Importe estimado" value={importe} onChange={setImporte} tone={esGasto ? 'expense' : 'income'} currency={moneda} />
       <Field label="Periodicidad">
-        <select className="input" value={periodicidad} onChange={(e) => setPeriodicidad(e.target.value)}>
-          {PERIODICIDADES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
+        <select className="input" value={periodicidad} onChange={(e) => setPeriodicidad(e.target.value as Periodicidad)}>
+          {PERIODICIDADES.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.nombre}
             </option>
           ))}
         </select>
@@ -421,10 +575,10 @@ export function ProgramadoForm({ sentido }: { sentido: 'gasto' | 'ingreso' }) {
       {periodicidad === 'personalizado' && (
         <div className="pair">
           <Field label="Cada">
-            <input className="input" type="number" inputMode="numeric" min={1} defaultValue={1} />
+            <input className="input" type="number" inputMode="numeric" min={1} value={cada} onChange={(e) => setCada(e.target.value)} />
           </Field>
           <Field label="Unidad">
-            <select className="input" defaultValue="meses">
+            <select className="input" value={unidad} onChange={(e) => setUnidad(e.target.value as Unidad)}>
               <option value="dias">Días</option>
               <option value="semanas">Semanas</option>
               <option value="meses">Meses</option>
@@ -433,16 +587,119 @@ export function ProgramadoForm({ sentido }: { sentido: 'gasto' | 'ingreso' }) {
         </div>
       )}
       <Field label="Próximo vencimiento">
-        <input className="input" type="date" defaultValue={todayISO()} />
+        <input className="input" type="date" value={proximo} onChange={(e) => setProximo(e.target.value)} required />
       </Field>
-      <CuentaSelectPrevia label={esGasto ? 'Cuenta habitual' : 'Cuenta que recibe'} />
-      <Field label="Observaciones">
-        <textarea className="input" />
+      <Field label={esGasto ? 'Cuenta habitual' : 'Cuenta que recibe'}>
+        <select className="input" value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
+          {cuentas.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+              {c.moneda === 'USD' ? ' (USD)' : ''}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Categoría">
+        <select className="input" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
+          <option value="">Sin categoría</option>
+          {categorias
+            .filter((c) => c.clase === sentido)
+            .map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nombre}
+              </option>
+            ))}
+        </select>
+      </Field>
+      <details className="more" open={Boolean(programado?.observaciones) || undefined}>
+        <summary>Más detalles</summary>
+        <Field label="Observaciones">
+          <textarea className="input" value={observaciones} onChange={(e) => setObservaciones(e.target.value)} />
+        </Field>
+      </details>
+      <p className="hint">
+        {programado
+          ? 'Los cambios valen para lo pendiente; los pagos ya hechos quedan como estaban.'
+          : esGasto
+            ? 'Cada vencimiento queda pendiente hasta que toques «Pagar». Nunca se descuenta solo.'
+            : 'El ingreso no suma al saldo hasta que confirmes que lo recibiste.'}
+      </p>
+    </FormSheet>
+  );
+}
+
+/** Confirmar el pago de un gasto fijo (o el cobro de un ingreso recurrente). */
+export function ConfirmarForm({ id }: { id?: string }) {
+  const venc = useVencimiento(id);
+  const programado = useProgramado(venc?.programadoId);
+  const cuentas = useCuentas(venc?.perfilId);
+  if (venc === undefined || programado === undefined || cuentas === undefined) return null;
+  if (!venc || !programado || venc.borrado) {
+    return (
+      <Sheet title="Confirmar">
+        <p className="hint">Este vencimiento ya no existe.</p>
+      </Sheet>
+    );
+  }
+  const esGasto = programado.sentido === 'gasto';
+  const title = esGasto ? 'Confirmar pago' : 'Confirmar cobro';
+  if (venc.estado !== 'pendiente') {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Este vencimiento ya está {venc.estado === 'pagado' ? (esGasto ? 'pago' : 'cobrado') : 'omitido'}.</p>
+      </Sheet>
+    );
+  }
+  if (cuentas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
+  const cuentaInicial = cuentas.some((c) => c.id === programado.cuentaId) ? programado.cuentaId : cuentas[0].id;
+  return <ConfirmarCampos title={title} venc={venc} esGasto={esGasto} cuentas={cuentas} cuentaInicial={cuentaInicial} />;
+}
+
+type ConfirmarCamposProps = { title: string; venc: Vencimiento; esGasto: boolean; cuentas: Cuenta[]; cuentaInicial: string };
+
+function ConfirmarCampos({ title, venc, esGasto, cuentas, cuentaInicial }: ConfirmarCamposProps) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const [importe, setImporte] = useState(importeEditable(venc.importe));
+  const [cuentaId, setCuentaId] = useState(cuentaInicial);
+  const [fecha, setFecha] = useState(todayISO());
+  const moneda = cuentas.find((c) => c.id === cuentaId)?.moneda ?? 'UYU';
+
+  const onSave = async () => {
+    const movimientoId = await confirmarVencimiento(venc.id, { importe: leerImporte(importe), cuentaId, fecha });
+    closeSaved();
+    show(`${venc.nombre}: ${esGasto ? 'pago registrado' : 'cobro registrado'}`, () => borrarMovimiento(movimientoId));
+  };
+
+  const omitir = async () => {
+    await omitirVencimiento(venc.id);
+    closeSaved();
+    show(`${venc.nombre}: omitido`, () => reabrirVencimiento(venc.id));
+  };
+
+  return (
+    <FormSheet title={title} onSave={onSave} guardar="Confirmar" secundaria={{ label: 'Omitir', action: omitir }}>
+      <p className="hint">
+        <strong>{venc.nombre}</strong> · {venc.fecha < todayISO() ? 'venció' : 'vence'} el {formatDate(venc.fecha)}
+      </p>
+      <AmountField label={esGasto ? 'Importe pagado' : 'Importe cobrado'} value={importe} onChange={setImporte} tone={esGasto ? 'expense' : 'income'} currency={moneda} />
+      <Field label={esGasto ? 'Cuenta' : 'Cuenta que recibe'}>
+        <select className="input" value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
+          {cuentas.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+              {c.moneda === 'USD' ? ' (USD)' : ''}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label={esGasto ? 'Fecha de pago' : 'Fecha de cobro'}>
+        <input className="input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} required />
       </Field>
       <p className="hint">
         {esGasto
-          ? 'Cada vencimiento queda pendiente hasta que toques «Confirmar pago». Nunca se descuenta solo.'
-          : 'El ingreso no suma al saldo hasta que confirmes que lo recibiste.'}
+          ? '«Confirmar» registra el gasto y lo descuenta de la cuenta. «Omitir» lo saltea este período sin mover plata.'
+          : '«Confirmar» registra el ingreso en la cuenta. «Omitir» lo saltea este período sin mover plata.'}
       </p>
     </FormSheet>
   );

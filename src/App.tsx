@@ -5,11 +5,12 @@ import type { SheetName } from './components/sheets';
 import { EmptyState, TopBar } from './components/ui';
 import { useRoute } from './lib/router';
 import { Cuentas } from './screens/Cuentas';
-import { Fijos } from './screens/Fijos';
+import { DetalleFijo, Fijos } from './screens/Fijos';
 import { Inicio } from './screens/Inicio';
 import { Apariencia, Categorias, Consolidado, Estadisticas, Mas, Perfiles, Respaldo } from './screens/Mas';
 import { Movimientos } from './screens/Movimientos';
 import {
+  ConfirmarForm,
   CuentaForm,
   MovimientoForm,
   PerfilForm,
@@ -21,6 +22,7 @@ import { SearchX } from 'lucide-react';
 import { ToastProvider } from './components/toast';
 import { HUE_POR_DEFECTO } from './components/perfil-visual';
 import { usePerfilActivo } from './db/consultas';
+import { asegurarVencimientos } from './db/servicios';
 
 const SCREENS: Record<string, () => JSX.Element> = {
   '/': Inicio,
@@ -63,9 +65,11 @@ function CurrentSheet({ name, id }: { name: SheetName; id?: string }) {
     case 'transferir':
       return <TransferenciaForm />;
     case 'fijo-gasto':
-      return <ProgramadoForm sentido="gasto" />;
+      return <ProgramadoForm sentido="gasto" id={id} />;
     case 'fijo-ingreso':
-      return <ProgramadoForm sentido="ingreso" />;
+      return <ProgramadoForm sentido="ingreso" id={id} />;
+    case 'confirmar':
+      return <ConfirmarForm id={id} />;
     case 'cuenta':
       return <CuentaForm id={id} />;
     case 'perfil':
@@ -80,6 +84,8 @@ const SHORTCUTS: Record<string, SheetName> = { g: 'gasto', i: 'ingreso', t: 'tra
 function Shell() {
   const path = useRoute();
   const { current, currentId, open } = useSheets();
+  // Rutas con parámetro: el historial de un gasto fijo vive en #/fijos/<id>.
+  const fijoId = /^\/fijos\/([\w-]+)$/.exec(path)?.[1];
   const Screen = SCREENS[path] ?? NoEncontrada;
   const perfil = usePerfilActivo();
 
@@ -87,6 +93,19 @@ function Shell() {
   useEffect(() => {
     document.documentElement.style.setProperty('--hue', String(perfil?.color ?? HUE_POR_DEFECTO));
   }, [perfil?.color]);
+
+  // Guarda los vencimientos que hayan llegado desde la última vez (por ejemplo, el UTE de este mes).
+  // Corre al abrir la app, al cambiar de perfil y al volver a la app otro día. Nunca duplica.
+  useEffect(() => {
+    if (!perfil) return;
+    const revisar = () => asegurarVencimientos(perfil.id).catch((e) => console.error(e));
+    revisar();
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') revisar();
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => document.removeEventListener('visibilitychange', alVolver);
+  }, [perfil?.id]);
 
   // Atajos de teclado para la computadora, solo fuera de campos de texto y sin hojas abiertas.
   useEffect(() => {
@@ -110,7 +129,7 @@ function Shell() {
       <Sidebar path={path} />
       <main className="main" aria-hidden={current ? true : undefined}>
         <div key={path} className="screen-in">
-          <Screen />
+          {fijoId ? <DetalleFijo id={fijoId} /> : <Screen />}
         </div>
       </main>
       <TabBar path={path} />

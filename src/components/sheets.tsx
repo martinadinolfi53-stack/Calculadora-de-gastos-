@@ -8,6 +8,7 @@ export type SheetName =
   | 'transferir'
   | 'fijo-gasto'
   | 'fijo-ingreso'
+  | 'confirmar'
   | 'cuenta'
   | 'perfil'
   | 'selector-perfil';
