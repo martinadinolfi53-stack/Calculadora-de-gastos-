@@ -10,6 +10,7 @@ import { Inicio } from './screens/Inicio';
 import { Apariencia, Categorias, Consolidado, Estadisticas, Mas, Perfiles, Respaldo } from './screens/Mas';
 import { Movimientos } from './screens/Movimientos';
 import {
+  CategoriaForm,
   ConfirmarForm,
   CuentaForm,
   MovimientoForm,
@@ -72,6 +73,8 @@ function CurrentSheet({ name, id }: { name: SheetName; id?: string }) {
       return <ConfirmarForm id={id} />;
     case 'cuenta':
       return <CuentaForm id={id} />;
+    case 'categoria':
+      return <CategoriaForm id={id} />;
     case 'perfil':
       return <PerfilForm id={id} />;
     case 'selector-perfil':

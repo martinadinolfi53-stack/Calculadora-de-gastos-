@@ -106,7 +106,36 @@ export async function elegirPerfilActivo(id: string, db: BaseFinanzas = dbPorDef
   await db.transaction('rw', db.perfiles, db.config, async () => {
     const perfil = await db.perfiles.get(id);
     if (!perfil || perfil.borrado) throw new ErrorDeDatos('Ese perfil ya no existe.');
+    if (perfil.archivado) throw new ErrorDeDatos('Ese perfil está archivado. Desarchivalo para usarlo.');
     await db.config.put({ clave: 'perfilActivo', valor: id });
+  });
+}
+
+/**
+ * Archivar un perfil lo saca de la lista y del selector, pero no borra nada: cuentas,
+ * movimientos y fijos quedan guardados. Si era el activo, pasa a estar activo otro.
+ */
+export async function archivarPerfil(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.perfiles, db.config, async () => {
+    const perfil = await db.perfiles.get(id);
+    if (!perfil || perfil.borrado) throw new ErrorDeDatos('Ese perfil ya no existe.');
+    if (perfil.archivado) return;
+    const otros = (await db.perfiles.toArray())
+      .filter((p) => p.id !== id && !p.borrado && !p.archivado)
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    if (otros.length === 0) throw new ErrorDeDatos('Es tu único perfil: no se puede archivar.');
+    await db.perfiles.update(id, { archivado: true, modificado: new Date().toISOString() });
+    const activo = (await db.config.get('perfilActivo'))?.valor;
+    if (activo === id) await db.config.put({ clave: 'perfilActivo', valor: otros[0].id });
+  });
+}
+
+export async function desarchivarPerfil(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.perfiles, async () => {
+    const perfil = await db.perfiles.get(id);
+    if (!perfil || perfil.borrado) throw new ErrorDeDatos('Ese perfil ya no existe.');
+    if (!perfil.archivado) return;
+    await db.perfiles.update(id, { archivado: false, modificado: new Date().toISOString() });
   });
 }
 
@@ -156,6 +185,90 @@ export async function editarCuenta(id: string, datos: DatosCuenta, db: BaseFinan
   });
 }
 
+/**
+ * Archivar una cuenta la saca de las listas para cargar, pero sus movimientos se conservan
+ * y su saldo sigue contando en el total: la plata no desaparece por archivar.
+ */
+export async function archivarCuenta(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.cuentas, db.programados, async () => {
+    const cuenta = await db.cuentas.get(id);
+    if (!cuenta || cuenta.borrado) throw new ErrorDeDatos('Esa cuenta ya no existe.');
+    if (cuenta.archivada) return;
+    // Un fijo vigente la propondría al confirmar: primero hay que pasarlo a otra cuenta.
+    const fijos = (await db.programados.where('perfilId').equals(cuenta.perfilId).toArray()).filter(
+      (p) => p.cuentaId === id && !p.borrado && !p.archivado,
+    );
+    if (fijos.length > 0) {
+      const nombres = fijos.map((p) => `«${p.nombre}»`).join(', ');
+      throw new ErrorDeDatos(`No se puede archivar: ${nombres} se paga${fijos.length > 1 ? 'n' : ''} con esta cuenta. Cambiale la cuenta primero.`);
+    }
+    await db.cuentas.update(id, { archivada: true, modificado: new Date().toISOString() });
+  });
+}
+
+export async function desarchivarCuenta(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.cuentas, async () => {
+    const cuenta = await db.cuentas.get(id);
+    if (!cuenta || cuenta.borrado) throw new ErrorDeDatos('Esa cuenta ya no existe.');
+    if (!cuenta.archivada) return;
+    await db.cuentas.update(id, { archivada: false, modificado: new Date().toISOString() });
+  });
+}
+
+/* ---------- Categorías ---------- */
+
+const mismaClave = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0;
+
+async function nombreLibre(db: BaseFinanzas, perfilId: string, clase: ClaseCategoria, nombre: string, salvoId?: string) {
+  const repetida = (await db.categorias.where('perfilId').equals(perfilId).toArray()).find(
+    (c) => c.id !== salvoId && !c.borrado && c.clase === clase && mismaClave(c.nombre, nombre),
+  );
+  if (repetida) {
+    throw new ErrorDeDatos(
+      repetida.archivada ? `Ya tenés «${repetida.nombre}» archivada: desarchivala en vez de crear otra.` : `Ya tenés una categoría «${repetida.nombre}».`,
+    );
+  }
+}
+
+export async function crearCategoria(
+  perfilId: string,
+  datos: { nombre: string; clase: ClaseCategoria },
+  db: BaseFinanzas = dbPorDefecto,
+): Promise<string> {
+  if (datos.clase !== 'gasto' && datos.clase !== 'ingreso') throw new ErrorDeDatos('Elegí si es de gastos o de ingresos.');
+  const nombre = texto(datos.nombre, 'el nombre', true);
+  const categoria: Categoria = { ...nuevoRegistro(), perfilId, nombre, clase: datos.clase, archivada: false };
+  await db.transaction('rw', db.perfiles, db.categorias, async () => {
+    await perfilVigente(db, perfilId);
+    await nombreLibre(db, perfilId, datos.clase, nombre);
+    await db.categorias.add(categoria);
+  });
+  return categoria.id;
+}
+
+/** Renombrar cambia el nombre en todos los movimientos, también los viejos: guardan la categoría, no el texto. */
+export async function renombrarCategoria(id: string, nombreNuevo: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  const nombre = texto(nombreNuevo, 'el nombre', true);
+  await db.transaction('rw', db.categorias, async () => {
+    const cat = await db.categorias.get(id);
+    if (!cat || cat.borrado) throw new ErrorDeDatos('Esa categoría ya no existe.');
+    if (cat.nombre === nombre) return;
+    await nombreLibre(db, cat.perfilId, cat.clase, nombre, id);
+    await db.categorias.update(id, { nombre, modificado: new Date().toISOString() });
+  });
+}
+
+/** Archivada deja de ofrecerse al cargar, pero los movimientos que la usan la siguen mostrando. */
+export async function archivarCategoria(id: string, archivada = true, db: BaseFinanzas = dbPorDefecto): Promise<void> {
+  await db.transaction('rw', db.categorias, async () => {
+    const cat = await db.categorias.get(id);
+    if (!cat || cat.borrado) throw new ErrorDeDatos('Esa categoría ya no existe.');
+    if (cat.archivada === archivada) return;
+    if (!archivada) await nombreLibre(db, cat.perfilId, cat.clase, cat.nombre, id);
+    await db.categorias.update(id, { archivada, modificado: new Date().toISOString() });
+  });
+}
+
 export type DatosMovimiento = {
   clase: ClaseMovimiento;
   cuentaId: string;
@@ -167,17 +280,37 @@ export type DatosMovimiento = {
   observaciones?: string;
 };
 
+/** Lo que el registro ya tenía: una cuenta o categoría archivada se puede conservar, pero no elegir de nuevo. */
+type Antes = { cuentaId?: string; categoriaId?: string | null };
+
 /** Revisa que la cuenta y la categoría existan y sean del mismo perfil: nada se cruza entre perfiles. */
-async function validarMovimiento(db: BaseFinanzas, perfilId: string, datos: DatosMovimiento) {
-  if (datos.clase !== 'gasto' && datos.clase !== 'ingreso') throw new ErrorDeDatos('Tipo de movimiento desconocido.');
-  const cuenta = await db.cuentas.get(datos.cuentaId);
+async function validarCuentaYCategoria(
+  db: BaseFinanzas,
+  perfilId: string,
+  clase: ClaseMovimiento,
+  cuentaId: string,
+  categoriaId: string | null,
+  antes: Antes = {},
+) {
+  const cuenta = await db.cuentas.get(cuentaId);
   if (!cuenta || cuenta.borrado || cuenta.perfilId !== perfilId) throw new ErrorDeDatos('Elegí una cuenta de este perfil.');
-  if (datos.categoriaId !== null) {
-    const categoria = await db.categorias.get(datos.categoriaId);
-    if (!categoria || categoria.borrado || categoria.perfilId !== perfilId || categoria.clase !== datos.clase) {
+  if (cuenta.archivada && antes.cuentaId !== cuentaId) {
+    throw new ErrorDeDatos(`La cuenta «${cuenta.nombre}» está archivada. Elegí otra o desarchivala.`);
+  }
+  if (categoriaId !== null) {
+    const categoria = await db.categorias.get(categoriaId);
+    if (!categoria || categoria.borrado || categoria.perfilId !== perfilId || categoria.clase !== clase) {
       throw new ErrorDeDatos('Elegí una categoría de este perfil.');
     }
+    if (categoria.archivada && antes.categoriaId !== categoriaId) {
+      throw new ErrorDeDatos(`La categoría «${categoria.nombre}» está archivada. Elegí otra o desarchivala.`);
+    }
   }
+}
+
+async function validarMovimiento(db: BaseFinanzas, perfilId: string, datos: DatosMovimiento, antes?: Antes) {
+  if (datos.clase !== 'gasto' && datos.clase !== 'ingreso') throw new ErrorDeDatos('Tipo de movimiento desconocido.');
+  await validarCuentaYCategoria(db, perfilId, datos.clase, datos.cuentaId, datos.categoriaId, antes);
   return {
     clase: datos.clase,
     cuentaId: datos.cuentaId,
@@ -212,7 +345,7 @@ export async function editarMovimiento(id: string, datos: DatosMovimiento, db: B
   await db.transaction('rw', [db.cuentas, db.categorias, db.movimientos], async () => {
     const actual = await db.movimientos.get(id);
     if (!actual || actual.borrado) throw new ErrorDeDatos('Ese movimiento ya no existe.');
-    const validos = await validarMovimiento(db, actual.perfilId, datos);
+    const validos = await validarMovimiento(db, actual.perfilId, datos, actual);
     await db.movimientos.update(id, { ...validos, modificado: new Date().toISOString() });
   });
 }
@@ -274,7 +407,7 @@ export type DatosProgramado = {
   observaciones?: string;
 };
 
-async function validarProgramado(db: BaseFinanzas, perfilId: string, datos: DatosProgramado) {
+async function validarProgramado(db: BaseFinanzas, perfilId: string, datos: DatosProgramado, antes?: Antes) {
   if (datos.sentido !== 'gasto' && datos.sentido !== 'ingreso') throw new ErrorDeDatos('Tipo desconocido.');
   let personalizada: Frecuencia | undefined;
   if (datos.periodicidad === 'personalizado') {
@@ -287,14 +420,7 @@ async function validarProgramado(db: BaseFinanzas, perfilId: string, datos: Dato
   }
   const frecuencia = frecuenciaDe(datos.periodicidad, personalizada);
   if (!frecuencia) throw new ErrorDeDatos('Elegí la periodicidad.');
-  const cuenta = await db.cuentas.get(datos.cuentaId);
-  if (!cuenta || cuenta.borrado || cuenta.perfilId !== perfilId) throw new ErrorDeDatos('Elegí una cuenta de este perfil.');
-  if (datos.categoriaId !== null) {
-    const categoria = await db.categorias.get(datos.categoriaId);
-    if (!categoria || categoria.borrado || categoria.perfilId !== perfilId || categoria.clase !== datos.sentido) {
-      throw new ErrorDeDatos('Elegí una categoría de este perfil.');
-    }
-  }
+  await validarCuentaYCategoria(db, perfilId, datos.sentido, datos.cuentaId, datos.categoriaId, antes);
   return {
     sentido: datos.sentido,
     nombre: texto(datos.nombre, 'el nombre', true),
@@ -387,7 +513,7 @@ export async function editarProgramado(
     const actual = await db.programados.get(id);
     if (!actual || actual.borrado) throw new ErrorDeDatos('Ese gasto fijo ya no existe.');
     if (datos.sentido !== actual.sentido) throw new ErrorDeDatos('No se puede cambiar de gasto a ingreso.');
-    const { proximo, ...validos } = await validarProgramado(db, actual.perfilId, datos);
+    const { proximo, ...validos } = await validarProgramado(db, actual.perfilId, datos, actual);
     const ahora = new Date().toISOString();
     const vencs = await db.vencimientos.where('programadoId').equals(id).toArray();
     for (const v of vencs) {
@@ -467,7 +593,7 @@ export async function confirmarVencimiento(
         fecha: datos.fecha,
         concepto: venc.nombre,
         categoriaId: categoria && !categoria.borrado ? categoria.id : null,
-      });
+      }, { categoriaId: programado.categoriaId });
       await db.movimientos.add({
         ...nuevoRegistro(),
         id: movimientoId,

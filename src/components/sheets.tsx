@@ -10,6 +10,7 @@ export type SheetName =
   | 'fijo-ingreso'
   | 'confirmar'
   | 'cuenta'
+  | 'categoria'
   | 'perfil'
   | 'selector-perfil';
 

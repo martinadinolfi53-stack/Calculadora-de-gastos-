@@ -5,7 +5,8 @@ import { EmptyState, Notice, RowLink, Section, Segmented, TopBar } from '../comp
 import { applyThemePref, getThemePref } from '../lib/theme';
 import type { ThemePref } from '../lib/theme';
 import { iconoDePerfil } from '../components/perfil-visual';
-import { useDatosPerfilActivo, usePerfilActivo, usePerfiles } from '../db/consultas';
+import { useDatosPerfilActivo, usePerfilActivo, usePerfiles, usePerfilesArchivados } from '../db/consultas';
+import type { Categoria, Perfil } from '../db/tipos';
 
 export function Mas() {
   return (
@@ -93,7 +94,27 @@ export function Consolidado() {
 export function Perfiles() {
   const { open } = useSheets();
   const perfiles = usePerfiles();
+  const archivados = usePerfilesArchivados() ?? [];
   const activo = usePerfilActivo();
+  const fila = (p: Perfil) => {
+    const Icon = iconoDePerfil(p.icono);
+    return (
+      <button key={p.id} type="button" className="row" onClick={() => open('perfil', p.id)} aria-label={`${p.nombre}. Editar perfil`}>
+        <span className="profile-dot" style={{ background: `hsl(${p.color} 78% 50%)` }} aria-hidden="true">
+          <Icon size={16} />
+        </span>
+        <span className="row-body">
+          <span className="row-title">{p.nombre}</span>
+          <br />
+          <span className="row-sub">
+            {p.tipo === 'personal' ? 'Personal' : 'Negocio'}
+            {p.id === activo?.id ? ' · activo' : ''}
+          </span>
+        </span>
+        <ChevronRight size={18} className="chev" aria-hidden="true" />
+      </button>
+    );
+  };
   return (
     <>
       <TopBar
@@ -109,36 +130,18 @@ export function Perfiles() {
       />
       {perfiles && perfiles.length > 0 ? (
         <>
-          <div className="list glass">
-            {perfiles.map((p) => {
-              const Icon = iconoDePerfil(p.icono);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="row"
-                  onClick={() => open('perfil', p.id)}
-                  aria-label={`${p.nombre}. Editar perfil`}
-                >
-                  <span className="profile-dot" style={{ background: `hsl(${p.color} 78% 50%)` }} aria-hidden="true">
-                    <Icon size={16} />
-                  </span>
-                  <span className="row-body">
-                    <span className="row-title">{p.nombre}</span>
-                    <br />
-                    <span className="row-sub">
-                      {p.tipo === 'personal' ? 'Personal' : 'Negocio'}
-                      {p.id === activo?.id ? ' · activo' : ''}
-                    </span>
-                  </span>
-                  <ChevronRight size={18} className="chev" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
+          <div className="list glass">{perfiles.map(fila)}</div>
           <p className="hint" style={{ margin: '12px 4px 0' }}>
             Para cambiar de perfil tocá la píldora de arriba a la izquierda.
           </p>
+          {archivados.length > 0 && (
+            <Section title="Archivados">
+              <div className="list glass archivadas">{archivados.map(fila)}</div>
+              <p className="hint" style={{ margin: '8px 4px 0' }}>
+                No aparecen para elegir. Sus cuentas y movimientos se conservan; tocá uno para desarchivarlo.
+              </p>
+            </Section>
+          )}
         </>
       ) : perfiles ? (
         <EmptyState
@@ -164,28 +167,63 @@ export function Categorias() {
     { clase: 'gasto', titulo: 'De gastos' },
     { clase: 'ingreso', titulo: 'De ingresos' },
   ] as const;
+  const archivadas = datos.categorias.filter((c) => c.archivada);
+  const fila = (c: Categoria) => (
+    <button
+      key={c.id}
+      type="button"
+      className="row"
+      onClick={() => open('categoria', c.id)}
+      aria-label={`${c.nombre}${c.archivada ? ', archivada' : ''}. Editar categoría`}
+    >
+      <span className="row-body">
+        <span className="row-title">{c.nombre}</span>
+        {c.archivada && (
+          <>
+            <br />
+            <span className="row-sub">{c.clase === 'gasto' ? 'De gastos' : 'De ingresos'}</span>
+          </>
+        )}
+      </span>
+      <ChevronRight size={18} className="chev" aria-hidden="true" />
+    </button>
+  );
   return (
     <>
-      <TopBar title="Categorías" back="/mas" />
+      <TopBar
+        title="Categorías"
+        back="/mas"
+        actions={
+          datos.perfil ? (
+            <button type="button" className="btn icon-btn glass-thin" onClick={() => open('categoria')} aria-label="Nueva categoría">
+              <Plus size={20} />
+            </button>
+          ) : undefined
+        }
+      />
       {datos.perfil ? (
         <>
-          {grupos.map(({ clase, titulo }) => (
-            <Section key={clase} title={titulo}>
-              <div className="list glass">
-                {datos.categorias
-                  .filter((c) => c.clase === clase)
-                  .map((c) => (
-                    <div key={c.id} className="row">
-                      <span className="row-body">
-                        <span className="row-title">{c.nombre}</span>
-                      </span>
-                    </div>
-                  ))}
-              </div>
+          {grupos.map(({ clase, titulo }) => {
+            const lista = datos.categorias.filter((c) => c.clase === clase && !c.archivada);
+            return (
+              <Section key={clase} title={titulo}>
+                {lista.length > 0 ? (
+                  <div className="list glass">{lista.map(fila)}</div>
+                ) : (
+                  <p className="hint" style={{ margin: '0 4px' }}>
+                    No hay ninguna en uso. Creá una con el «+».
+                  </p>
+                )}
+              </Section>
+            );
+          })}
+          {archivadas.length > 0 && (
+            <Section title="Archivadas">
+              <div className="list glass archivadas">{archivadas.map(fila)}</div>
             </Section>
-          ))}
+          )}
           <p className="hint" style={{ margin: '12px 4px 0' }}>
-            Son las categorías de {datos.perfil.nombre}. Crear, renombrar y archivar categorías llega en una próxima entrega.
+            Son las categorías de {datos.perfil.nombre}. Tocá una para cambiarle el nombre o archivarla.
           </p>
         </>
       ) : (

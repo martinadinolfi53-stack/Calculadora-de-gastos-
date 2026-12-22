@@ -32,6 +32,8 @@ export function Inicio() {
   const programados = porId(datos?.programados);
   const pendientes = datos ? pendientesHasta(datos.programados, datos.vencimientos, `${monthOf(hoy)}-31`) : [];
   const proyeccion = proyeccionPorMoneda(resumen, pendientes, (id) => cuentas.get(id)?.moneda).get(moneda);
+  // Las archivadas siguen contando en el saldo, pero no alcanzan para cargar nada nuevo.
+  const sinCuentas = Boolean(datos && !datos.cuentas.some((c) => !c.archivada));
   const hayFijos = Boolean(datos && datos.programados.length > 0);
   const proximos = (datos?.vencimientos ?? [])
     .filter((v) => v.estado === 'pendiente' && programados.has(v.programadoId))
@@ -54,7 +56,7 @@ export function Inicio() {
           <p className="hint num">Deuda de tarjetas: {formatMoney(principal.deudaTarjetas, moneda)}</p>
         )}
         {datos && !perfil && <p className="hint">Aparece cuando crees tu primer perfil y una cuenta.</p>}
-        {perfil && datos.cuentas.length === 0 && <p className="hint">Aparece cuando crees tu primera cuenta.</p>}
+        {perfil && sinCuentas && <p className="hint">Aparece cuando crees tu primera cuenta.</p>}
       </div>
 
       <div className="kpis" style={{ marginTop: 12 }}>
@@ -120,7 +122,7 @@ export function Inicio() {
         </Section>
       )}
 
-      {perfil && datos.cuentas.length === 0 && (
+      {perfil && sinCuentas && (
         <Section title="Para empezar">
           <EmptyState
             icon={Wallet}

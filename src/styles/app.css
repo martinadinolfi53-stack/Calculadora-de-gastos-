@@ -1117,3 +1117,10 @@ details.more summary::-webkit-details-marker {
   flex: 1;
   min-width: 160px;
 }
+
+/* Cuentas, perfiles y categorías archivados: se ven, pero más apagados que los que están en uso. */
+.archivadas .row-title,
+.archivadas .row-icon,
+.archivadas .profile-dot {
+  opacity: 0.6;
+}
