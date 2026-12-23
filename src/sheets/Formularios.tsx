@@ -15,6 +15,7 @@ import {
   useMovimientos,
   usePerfil,
   usePerfilActivo,
+  useProductos,
   usePerfiles,
   useProgramado,
   useProgramados,
@@ -58,6 +59,9 @@ import { navigate } from '../lib/router';
 import type { Currency } from '../lib/money';
 import { formatMoney, parseAmount } from '../lib/money';
 import { addDays, formatDate, todayISO } from '../lib/dates';
+import { CompraCantidad, leerCantidad } from '../components/cantidad';
+import { borrarStock, registrarStock } from '../db/stock';
+import type { Producto } from '../db/tipos';
 
 type FormSheetProps = {
   title: string;
@@ -79,7 +83,7 @@ type FormSheetProps = {
  * así al cerrarlo se pregunta antes de descartar. Guardar se bloquea mientras guarda,
  * para que dos toques seguidos no creen dos registros.
  */
-function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Guardar', secundaria }: FormSheetProps) {
+export function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Guardar', secundaria }: FormSheetProps) {
   const { requestClose, setDirty } = useSheets();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -155,7 +159,7 @@ function FormSheet({ title, children, onSave, onDelete, pendiente, guardar = 'Gu
 }
 
 /** Hoja que explica qué falta crear antes, con el botón para crearlo. */
-function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) {
+export function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) {
   const { replace } = useSheets();
   return (
     <Sheet title={title}>
@@ -186,14 +190,14 @@ function FaltaAlgo({ title, que }: { title: string; que: 'perfil' | 'cuenta' }) 
   );
 }
 
-const leerImporte = (texto: string): number => {
+export const leerImporte = (texto: string): number => {
   const cents = parseAmount(texto);
   if (cents === null || cents === 0) throw new ErrorDeDatos('Escribí el importe, por ejemplo 1.250,50.');
   return cents;
 };
 
 /** Centésimos → texto para editar: 125050 → "1250,50". */
-const importeEditable = (cents: number): string =>
+export const importeEditable = (cents: number): string =>
   `${Math.trunc(cents / 100)}${cents % 100 ? `,${String(cents % 100).padStart(2, '0')}` : ''}`;
 
 /* ---------- Gasto e ingreso ---------- */
@@ -210,6 +214,9 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
   // Solo al cargar uno nuevo: fijos pendientes del mismo tipo que podrían ser este mismo movimiento.
   const vencimientos = useVencimientos(id ? undefined : perfilId);
   const programados = useProgramados(id ? undefined : perfilId);
+  // Solo al cargar un gasto nuevo en un perfil de negocio: puede ser una compra de mercadería.
+  const perfil = usePerfil(perfilId);
+  const productos = useProductos(!id && tipo === 'gasto' && perfil?.tipo === 'negocio' ? perfilId : undefined);
   const title = `${id ? 'Editar' : 'Nuevo'} ${tipo}`;
 
   if (
@@ -219,7 +226,9 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
     categorias === undefined ||
     ultima === undefined ||
     vencimientos === undefined ||
-    programados === undefined
+    programados === undefined ||
+    perfil === undefined ||
+    productos === undefined
   ) {
     return null; // Cargando: es cuestión de milisegundos.
   }
@@ -252,6 +261,8 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
       cuentas={elegibles}
       categorias={paraElegir(categorias, movimiento?.categoriaId)}
       cuentaInicial={cuentaInicial}
+      productos={perfil?.tipo === 'negocio' ? productos.filter((p) => !p.archivado && p.perfilId === perfilId) : []}
+      esNegocio={perfil?.tipo === 'negocio'}
     />
   );
 }
@@ -264,9 +275,12 @@ type CamposProps = {
   categorias: Categoria[];
   cuentaInicial: string;
   sugeridos: Vencimiento[];
+  /** Productos a los que puede entrar la compra; vacío si no corresponde. */
+  productos: Producto[];
+  esNegocio: boolean;
 };
 
-function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cuentaInicial, sugeridos }: CamposProps) {
+function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cuentaInicial, sugeridos, productos, esNegocio }: CamposProps) {
   const { closeSaved, replace } = useSheets();
   const { show } = useToast();
   const esGasto = tipo === 'gasto';
@@ -279,6 +293,20 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
   const [descripcion, setDescripcion] = useState(movimiento?.descripcion ?? '');
   const [observaciones, setObservaciones] = useState(movimiento?.observaciones ?? '');
   const moneda = cuentas.find((c) => c.id === cuentaId)?.moneda ?? 'UYU';
+  // Compra de mercadería: el gasto y la entrada al stock se guardan juntos.
+  const ofrecerStock = esGasto && !movimiento;
+  const [esStock, setEsStock] = useState(false);
+  const [productoId, setProductoId] = useState('');
+  const [cantidad, setCantidad] = useState('');
+  const [enPresentacion, setEnPresentacion] = useState(true);
+  const producto = productos.find((p) => p.id === productoId) ?? productos[0];
+  const conStock = esStock && producto !== undefined;
+
+  const marcarStock = (marcado: boolean) => {
+    setEsStock(marcado);
+    const mercaderia = categorias.find((c) => c.clase === 'gasto' && c.nombre === 'Mercadería e insumos');
+    if (marcado && !categoriaId && mercaderia) setCategoriaId(mercaderia.id);
+  };
 
   const datos = (): DatosMovimiento => ({
     clase: tipo,
@@ -297,6 +325,18 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
       await editarMovimiento(movimiento.id, datos());
       closeSaved();
       show(`${nombre} actualizado`, () => editarMovimiento(movimiento.id, anterior));
+    } else if (conStock) {
+      const d = datos();
+      const stockId = await registrarStock(producto.id, {
+        tipo: 'compra',
+        cantidad: leerCantidad(cantidad, producto.presentacion && enPresentacion ? producto.presentacion.nombre : producto.unidad),
+        enPresentacion: Boolean(producto.presentacion) && enPresentacion,
+        fecha: d.fecha,
+        nota: d.observaciones,
+        plata: { importe: d.importe, cuentaId: d.cuentaId, categoriaId: d.categoriaId, concepto: d.concepto, descripcion: d.descripcion },
+      });
+      closeSaved();
+      show(`Gasto guardado y ${producto.nombre} entró al stock`, () => borrarStock(stockId));
     } else {
       const nuevo = await registrarMovimiento(perfilId, datos());
       closeSaved();
@@ -314,6 +354,12 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
 
   return (
     <FormSheet title={`${movimiento ? 'Editar' : 'Nuevo'} ${tipo}`} onSave={onSave} onDelete={onDelete}>
+      {movimiento?.stockId && (
+        <Notice>
+          Se anotó junto con {esGasto ? 'una compra' : 'una venta'} de stock. Si lo borrás acá, el stock no cambia: para deshacer las dos
+          cosas, borrá el movimiento desde Stock.
+        </Notice>
+      )}
       {/* Para no registrar dos veces lo mismo: si es un fijo pendiente, mejor confirmarlo desde ahí. */}
       {sugeridos.map((v) => (
         <div key={v.id} className="sugerencia">
@@ -359,6 +405,35 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
             ))}
         </select>
       </Field>
+      {ofrecerStock && esNegocio && productos.length === 0 && (
+        <p className="hint">¿Es mercadería? Si creás el producto en Más › Stock, desde acá la compra entra al stock sola.</p>
+      )}
+      {ofrecerStock && productos.length > 0 && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={esStock} onChange={(e) => marcarStock(e.target.checked)} />
+            <span>
+              Es compra de mercadería para el stock
+              <br />
+              <span className="row-sub">Al guardar, se anota el gasto y la mercadería entra al stock, todo junto.</span>
+            </span>
+          </label>
+          {conStock && (
+            <>
+              <Field label="Producto">
+                <select className="input" value={producto.id} onChange={(e) => setProductoId(e.target.value)}>
+                  {productos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nombre}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <CompraCantidad producto={producto} value={cantidad} onChange={setCantidad} enPresentacion={enPresentacion} onPresentacion={setEnPresentacion} />
+            </>
+          )}
+        </>
+      )}
       <Field label="Fecha">
         <input className="input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} required />
       </Field>

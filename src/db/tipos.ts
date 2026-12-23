@@ -65,6 +65,8 @@ export type Movimiento = Registro & {
   /** Si es el pago de un gasto fijo (o el cobro de un ingreso recurrente): de cuál y de qué vencimiento. */
   programadoId?: string | null;
   vencimientoId?: string | null;
+  /** Si se anotó junto con una compra o venta de stock: cuál. */
+  stockId?: string | null;
 };
 
 /** Gasto fijo (sentido gasto) o ingreso recurrente (sentido ingreso). Nunca mueve saldos por sí solo. */
@@ -99,6 +101,43 @@ export type Vencimiento = Registro & {
   nombre: string;
   estado: EstadoVencimiento;
   movimientoId: string | null;
+};
+
+/** Producto o insumo de un perfil de negocio. Su stock no se guarda: se suma desde sus movimientos. */
+export type Producto = Registro & {
+  perfilId: string;
+  nombre: string;
+  /** Una de UNIDADES (lib/cantidades) o una escrita a mano. No cambia si ya tiene movimientos. */
+  unidad: string;
+  /** Milésimas. Por debajo de esto se avisa «queda poco»; null si no se quiere aviso. */
+  minimo: number | null;
+  /**
+   * Cómo se compra, si no es por la unidad del producto: «maple» que trae 30 unidades.
+   * equivale: milésimas de la unidad del producto que trae cada una (30 unidades → 30000).
+   * El stock siempre se guarda en la unidad del producto.
+   */
+  presentacion?: Presentacion | null;
+  archivado: boolean;
+};
+
+export type Presentacion = { nombre: string; equivale: number };
+
+/** Compra (entra), uso o consumo (sale sin plata), venta (sale) o ajuste por conteo, pérdida o rotura (entra o sale). */
+export type TipoStock = 'compra' | 'uso' | 'venta' | 'ajuste';
+
+export type MovimientoStock = Registro & {
+  perfilId: string;
+  productoId: string;
+  tipo: TipoStock;
+  /** Milésimas con signo: positivo entra, negativo sale. */
+  cantidad: number;
+  /** AAAA-MM-DD */
+  fecha: string;
+  nota: string;
+  /** El gasto (compra) o ingreso (venta) que se anotó en el mismo paso; null si no se anotó plata. */
+  movimientoId: string | null;
+  /** Si al borrarlo se borró también su gasto o ingreso: Deshacer recupera solo ese caso. */
+  plataBorradaJunto?: boolean;
 };
 
 export type Config = { clave: string; valor: string };

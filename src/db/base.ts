@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import type { EntityTable } from 'dexie';
-import type { Categoria, Config, Cuenta, Movimiento, Perfil, Programado, Vencimiento } from './tipos';
+import type { Categoria, Config, Cuenta, Movimiento, MovimientoStock, Perfil, Producto, Programado, Vencimiento } from './tipos';
 
 /**
  * Base de datos local (IndexedDB) a través de Dexie.
@@ -15,6 +15,8 @@ export class BaseFinanzas extends Dexie {
   config!: EntityTable<Config, 'clave'>;
   programados!: EntityTable<Programado, 'id'>;
   vencimientos!: EntityTable<Vencimiento, 'id'>;
+  productos!: EntityTable<Producto, 'id'>;
+  stock!: EntityTable<MovimientoStock, 'id'>;
 
   constructor(nombre = 'calculadora-de-gastos') {
     super(nombre);
@@ -30,6 +32,11 @@ export class BaseFinanzas extends Dexie {
     this.version(2).stores({
       programados: 'id, perfilId',
       vencimientos: 'id, perfilId, programadoId, &[programadoId+fecha]',
+    });
+    // Stock de los perfiles de negocio. Solo suma tablas: lo ya guardado queda igual.
+    this.version(3).stores({
+      productos: 'id, perfilId',
+      stock: 'id, perfilId, productoId',
     });
   }
 }

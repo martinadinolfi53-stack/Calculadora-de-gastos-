@@ -9,6 +9,8 @@ import { DetalleFijo, Fijos } from './screens/Fijos';
 import { Inicio } from './screens/Inicio';
 import { Apariencia, Categorias, Consolidado, Estadisticas, Mas, Perfiles, Respaldo } from './screens/Mas';
 import { Movimientos } from './screens/Movimientos';
+import { DetalleProducto, Stock } from './screens/Stock';
+import { ProductoForm, StockForm, StockMovSheet } from './sheets/StockForms';
 import {
   CategoriaForm,
   ConfirmarForm,
@@ -37,6 +39,7 @@ const SCREENS: Record<string, () => JSX.Element> = {
   '/mas/categorias': Categorias,
   '/mas/respaldo': Respaldo,
   '/mas/apariencia': Apariencia,
+  '/mas/stock': Stock,
 };
 
 function NoEncontrada() {
@@ -79,6 +82,18 @@ function CurrentSheet({ name, id }: { name: SheetName; id?: string }) {
       return <PerfilForm id={id} />;
     case 'selector-perfil':
       return <SelectorPerfil />;
+    case 'producto':
+      return <ProductoForm id={id} />;
+    case 'stock-compra':
+      return <StockForm tipo="compra" productoId={id} />;
+    case 'stock-uso':
+      return <StockForm tipo="uso" productoId={id} />;
+    case 'stock-venta':
+      return <StockForm tipo="venta" productoId={id} />;
+    case 'stock-ajuste':
+      return <StockForm tipo="ajuste" productoId={id} />;
+    case 'stock-mov':
+      return <StockMovSheet id={id} />;
   }
 }
 
@@ -89,6 +104,8 @@ function Shell() {
   const { current, currentId, open } = useSheets();
   // Rutas con parámetro: el historial de un gasto fijo vive en #/fijos/<id>.
   const fijoId = /^\/fijos\/([\w-]+)$/.exec(path)?.[1];
+  // La ficha de un producto vive en #/mas/stock/<id>.
+  const productoId = /^\/mas\/stock\/([\w-]+)$/.exec(path)?.[1];
   const Screen = SCREENS[path] ?? NoEncontrada;
   const perfil = usePerfilActivo();
 
@@ -132,7 +149,7 @@ function Shell() {
       <Sidebar path={path} />
       <main className="main" aria-hidden={current ? true : undefined}>
         <div key={path} className="screen-in">
-          {fijoId ? <DetalleFijo id={fijoId} /> : <Screen />}
+          {fijoId ? <DetalleFijo id={fijoId} /> : productoId ? <DetalleProducto id={productoId} /> : <Screen />}
         </div>
       </main>
       <TabBar path={path} />

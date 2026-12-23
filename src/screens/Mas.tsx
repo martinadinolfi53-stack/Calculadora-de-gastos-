@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChartColumn, ChevronRight, DatabaseBackup, Layers, Palette, Plus, ShieldCheck, Tags, Users } from 'lucide-react';
+import { Boxes, ChartColumn, ChevronRight, DatabaseBackup, Layers, Palette, Plus, ShieldCheck, Tags, Users } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, Notice, RowLink, Section, Segmented, TopBar } from '../components/ui';
 import { applyThemePref, getThemePref } from '../lib/theme';
@@ -9,10 +9,12 @@ import { useDatosPerfilActivo, usePerfilActivo, usePerfiles, usePerfilesArchivad
 import type { Categoria, Perfil } from '../db/tipos';
 
 export function Mas() {
+  const perfil = usePerfilActivo();
   return (
     <>
       <TopBar title="Más" />
       <nav className="list glass" aria-label="Más opciones">
+        {perfil?.tipo === 'negocio' && <RowLink icon={Boxes} title="Stock" subtitle={perfil.nombre} to="/mas/stock" />}
         <RowLink icon={ChartColumn} title="Estadísticas" to="/mas/estadisticas" />
         <RowLink icon={Layers} title="Resumen consolidado" to="/mas/consolidado" />
         <RowLink icon={Users} title="Perfiles" to="/mas/perfiles" />

@@ -451,6 +451,11 @@ button {
   color: var(--income);
 }
 
+/* Stock por debajo del mínimo */
+.kpi-value.low {
+  color: var(--danger);
+}
+
 .kpi.projected .kpi-value {
   color: var(--text-2);
 }
@@ -1123,4 +1128,36 @@ details.more summary::-webkit-details-marker {
 .archivadas .row-icon,
 .archivadas .profile-dot {
   opacity: 0.6;
+}
+
+/* Casilla con explicación, por ejemplo «Anotar también el gasto» en una compra de stock. */
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.check .row-sub {
+  font-weight: 400;
+}
+
+/* Ficha de producto: Compra, Uso, Venta y Ajuste en una fila en la compu y de a dos en el celular. */
+.quick-actions.cuatro {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+@media (min-width: 900px) {
+  .quick-actions.cuatro {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
