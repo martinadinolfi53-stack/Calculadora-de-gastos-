@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CantidadField, leerCantidad } from '../components/cantidad';
+import { CantidadField, CompraCantidad, leerCantidad } from '../components/cantidad';
 import { Sheet, useSheets } from '../components/sheets';
 import { useToast } from '../components/toast';
 import { AmountField, Field, Notice } from '../components/ui';
@@ -54,16 +54,24 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
   const [eleccion, setEleccion] = useState(producto ? (deLista ? producto.unidad : OTRA) : 'unidad');
   const [otra, setOtra] = useState(deLista ? '' : (producto?.unidad ?? ''));
   const [minimo, setMinimo] = useState(producto?.minimo != null ? cantidadEditable(producto.minimo) : '');
+  const [conPresentacion, setConPresentacion] = useState(Boolean(producto?.presentacion));
+  const [presNombre, setPresNombre] = useState(producto?.presentacion?.nombre ?? '');
+  const [presTrae, setPresTrae] = useState(producto?.presentacion ? cantidadEditable(producto.presentacion.equivale) : '');
   const unidad = eleccion === OTRA ? otra.trim() : eleccion;
 
   const datos = (): DatosProducto => {
     if (unidad === '') throw new ErrorDeDatos('Escribí la unidad, por ejemplo «docena».');
-    return { nombre, unidad, minimo: minimo.trim() === '' ? null : leerCantidad(minimo, unidad, true) };
+    let presentacion = null;
+    if (conPresentacion) {
+      if (presNombre.trim() === '') throw new ErrorDeDatos('Escribí cómo se compra, por ejemplo «maple».');
+      presentacion = { nombre: presNombre.trim(), equivale: leerCantidad(presTrae, unidad) };
+    }
+    return { nombre, unidad, minimo: minimo.trim() === '' ? null : leerCantidad(minimo, unidad, true), presentacion };
   };
 
   const onSave = async () => {
     if (producto) {
-      const anterior: DatosProducto = { nombre: producto.nombre, unidad: producto.unidad, minimo: producto.minimo };
+      const anterior: DatosProducto = { nombre: producto.nombre, unidad: producto.unidad, minimo: producto.minimo, presentacion: producto.presentacion ?? null };
       await editarProducto(producto.id, datos());
       closeSaved();
       show('Producto actualizado', () => editarProducto(producto.id, anterior));
@@ -126,6 +134,34 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
         </Field>
       )}
       {unidadFija && <p className="hint">La unidad no se puede cambiar porque ya tiene movimientos.</p>}
+      <label className="check">
+        <input type="checkbox" checked={conPresentacion} onChange={(e) => setConPresentacion(e.target.checked)} />
+        <span>
+          Lo compro de otra forma
+          <br />
+          <span className="row-sub">Por ejemplo, huevos que se usan por unidad pero se compran por maple.</span>
+        </span>
+      </label>
+      {conPresentacion && (
+        <>
+          <Field label="¿Cómo lo comprás?">
+            <input
+              className="input"
+              autoComplete="off"
+              value={presNombre}
+              onChange={(e) => setPresNombre(e.target.value)}
+              placeholder="Por ejemplo: maple, caja, bolsa"
+            />
+          </Field>
+          <CantidadField
+            label={`¿Cuántas ${UNIDADES.find((u) => u.id === unidad)?.plural ?? unidad} trae cada ${presNombre.trim() || 'una'}?`}
+            value={presTrae}
+            onChange={setPresTrae}
+            unidad={unidad || 'unidad'}
+          />
+          <p className="hint">Al comprar elegís si escribís en {presNombre.trim() || 'esa presentación'} o en {UNIDADES.find((u) => u.id === unidad)?.plural ?? unidad}. El stock se cuenta siempre en {UNIDADES.find((u) => u.id === unidad)?.plural ?? unidad}.</p>
+        </>
+      )}
       <CantidadField label="Avisarme cuando queden (opcional)" value={minimo} onChange={setMinimo} unidad={unidad || 'unidad'} />
       <p className="hint">Si hay esa cantidad o menos, en Stock aparece «Queda poco». Dejalo vacío si no querés aviso.</p>
     </FormSheet>
@@ -170,7 +206,7 @@ export function StockForm({ tipo, productoId }: { tipo: TipoStock; productoId?: 
   );
 }
 
-const TITULOS: Record<TipoStock, string> = { compra: 'Compra', uso: 'Uso', venta: 'Venta', ajuste: 'Ajuste de stock' };
+const TITULOS: Record<TipoStock, string> = { compra: 'Compra', uso: 'Consumo', venta: 'Venta', ajuste: 'Ajuste de stock' };
 /** Categoría que se propone para la plata, si el perfil la tiene. */
 const CATEGORIA_SUGERIDA = { compra: 'Mercadería e insumos', venta: 'Ventas' } as const;
 
@@ -188,6 +224,8 @@ function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }
   const deClase = categorias.filter((c) => c.clase === clase);
   const sugerida = tipo === 'compra' || tipo === 'venta' ? deClase.find((c) => c.nombre === CATEGORIA_SUGERIDA[tipo]) : undefined;
   const [cantidad, setCantidad] = useState('');
+  const [enPresentacion, setEnPresentacion] = useState(Boolean(producto.presentacion));
+  const usaPresentacion = esCompra && Boolean(producto.presentacion) && enPresentacion;
   const [fecha, setFecha] = useState(todayISO());
   const [nota, setNota] = useState('');
   // Mientras la persona no los toca, la casilla, la cuenta y la categoría siguen lo propuesto:
@@ -205,13 +243,14 @@ function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }
   const onSave = async () => {
     const id = await registrarStock(producto.id, {
       tipo,
-      cantidad: leerCantidad(cantidad, producto.unidad, esAjuste),
+      cantidad: leerCantidad(cantidad, usaPresentacion ? producto.presentacion!.nombre : producto.unidad, esAjuste),
+      enPresentacion: usaPresentacion,
       fecha,
       nota,
       plata: conPlata ? { importe: leerImporte(importe), cuentaId, categoriaId: categoriaId || null } : null,
     });
     closeSaved();
-    const texto = esAjuste ? 'Stock ajustado' : esUso ? 'Uso guardado' : `${TITULOS[tipo]} guardada${conPlata ? (esCompra ? ' con su gasto' : ' con su ingreso') : ''}`;
+    const texto = esAjuste ? 'Stock ajustado' : esUso ? 'Consumo guardado' : `${TITULOS[tipo]} guardada${conPlata ? (esCompra ? ' con su gasto' : ' con su ingreso') : ''}`;
     show(texto, () => borrarStock(id));
   };
 
@@ -222,15 +261,19 @@ function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }
         {esAjuste
           ? '. Contá lo que tenés y escribí cuánto hay: la app guarda la diferencia.'
           : esUso
-            ? '. Lo que usás sale del stock sin mover plata: el gasto ya se anotó al comprarlo.'
+            ? '. Anotá lo que usaste para trabajar (por ejemplo, los huevos de las tortas de hoy): se resta del stock. La plata no cambia, porque ya la pagaste al comprarlo.'
             : '.'}
       </p>
-      <CantidadField
-        label={esAjuste ? '¿Cuánto hay al contar?' : esCompra ? '¿Cuánto entra?' : esUso ? '¿Cuánto usaste?' : '¿Cuánto sale?'}
-        value={cantidad}
-        onChange={setCantidad}
-        unidad={producto.unidad}
-      />
+      {esCompra ? (
+        <CompraCantidad producto={producto} value={cantidad} onChange={setCantidad} enPresentacion={enPresentacion} onPresentacion={setEnPresentacion} />
+      ) : (
+        <CantidadField
+          label={esAjuste ? '¿Cuánto hay al contar?' : esUso ? '¿Cuánto usaste?' : '¿Cuánto sale?'}
+          value={cantidad}
+          onChange={setCantidad}
+          unidad={producto.unidad}
+        />
+      )}
       {!sinPlata && (
         <>
           <label className="check">

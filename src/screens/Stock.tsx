@@ -6,6 +6,7 @@ import { useCuentas, useMovimientos, usePerfilActivo, useProducto, useProductos,
 import { quedaPoco, stockActual } from '../db/stock';
 import type { MovimientoStock, Producto } from '../db/tipos';
 import { formatCantidad } from '../lib/cantidades';
+import { describirPresentacion } from '../components/cantidad';
 import { formatDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 
@@ -109,7 +110,7 @@ export function Stock() {
 
 const TIPOS = {
   compra: { titulo: 'Compra', icono: ArrowDownToLine },
-  uso: { titulo: 'Uso', icono: ChefHat },
+  uso: { titulo: 'Consumo', icono: ChefHat },
   venta: { titulo: 'Venta', icono: ArrowUpFromLine },
   ajuste: { titulo: 'Ajuste', icono: ClipboardCheck },
 } as const;
@@ -169,7 +170,12 @@ export function DetalleProducto({ id }: { id: string }) {
           <span className="kpi-label">Hay ahora</span>
           <span className={`kpi-value num ${poco ? 'low' : ''}`}>{formatCantidad(stock, producto.unidad)}</span>
           <span className="kpi-note">
-            {producto.minimo !== null ? `${poco ? 'Queda poco · ' : ''}mínimo ${formatCantidad(producto.minimo, producto.unidad)}` : 'Sin mínimo de aviso'}
+            {[
+              producto.minimo !== null ? `${poco ? 'Queda poco · ' : ''}mínimo ${formatCantidad(producto.minimo, producto.unidad)}` : 'Sin mínimo de aviso',
+              producto.presentacion ? describirPresentacion(producto) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
         </div>
       </div>
@@ -190,7 +196,7 @@ export function DetalleProducto({ id }: { id: string }) {
             <span className="quick-icon expense" aria-hidden="true">
               <ChefHat size={22} />
             </span>
-            Uso
+            Consumo
           </button>
           <button type="button" className="quick glass" onClick={() => open('stock-venta', id)}>
             <span className="quick-icon income" aria-hidden="true">

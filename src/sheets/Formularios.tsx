@@ -59,7 +59,7 @@ import { navigate } from '../lib/router';
 import type { Currency } from '../lib/money';
 import { formatMoney, parseAmount } from '../lib/money';
 import { addDays, formatDate, todayISO } from '../lib/dates';
-import { CantidadField, leerCantidad } from '../components/cantidad';
+import { CompraCantidad, leerCantidad } from '../components/cantidad';
 import { borrarStock, registrarStock } from '../db/stock';
 import type { Producto } from '../db/tipos';
 
@@ -298,6 +298,7 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
   const [esStock, setEsStock] = useState(false);
   const [productoId, setProductoId] = useState('');
   const [cantidad, setCantidad] = useState('');
+  const [enPresentacion, setEnPresentacion] = useState(true);
   const producto = productos.find((p) => p.id === productoId) ?? productos[0];
   const conStock = esStock && producto !== undefined;
 
@@ -328,7 +329,8 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
       const d = datos();
       const stockId = await registrarStock(producto.id, {
         tipo: 'compra',
-        cantidad: leerCantidad(cantidad, producto.unidad),
+        cantidad: leerCantidad(cantidad, producto.presentacion && enPresentacion ? producto.presentacion.nombre : producto.unidad),
+        enPresentacion: Boolean(producto.presentacion) && enPresentacion,
         fecha: d.fecha,
         nota: d.observaciones,
         plata: { importe: d.importe, cuentaId: d.cuentaId, categoriaId: d.categoriaId, concepto: d.concepto, descripcion: d.descripcion },
@@ -427,7 +429,7 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
                   ))}
                 </select>
               </Field>
-              <CantidadField label="¿Cuánto entra?" value={cantidad} onChange={setCantidad} unidad={producto.unidad} />
+              <CompraCantidad producto={producto} value={cantidad} onChange={setCantidad} enPresentacion={enPresentacion} onPresentacion={setEnPresentacion} />
             </>
           )}
         </>

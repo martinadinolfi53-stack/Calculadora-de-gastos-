@@ -4,7 +4,7 @@
 
 import { db as dbPorDefecto } from './base';
 import type { BaseFinanzas } from './base';
-import type { MovimientoStock, Producto, TipoStock } from './tipos';
+import type { MovimientoStock, Presentacion, Producto, TipoStock } from './tipos';
 import {
   ErrorDeDatos,
   claveUltimaCuenta,
@@ -15,7 +15,7 @@ import {
   texto,
   validarMovimiento,
 } from './servicios';
-import { UNIDADES, formatCantidad } from '../lib/cantidades';
+import { ESCALA, UNIDADES, definicionDe, formatCantidad } from '../lib/cantidades';
 
 const MAX_CANTIDAD = 999_999_999_999;
 const mismaClave = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0;
@@ -32,7 +32,7 @@ export function quedaPoco(producto: Producto, stock: number): boolean {
   return producto.minimo !== null && stock <= producto.minimo;
 }
 
-export type DatosProducto = { nombre: string; unidad: string; minimo: number | null };
+export type DatosProducto = { nombre: string; unidad: string; minimo: number | null; presentacion?: Presentacion | null };
 
 function validarProducto(datos: DatosProducto) {
   const nombre = texto(datos.nombre, 'el nombre', true);
@@ -44,7 +44,15 @@ function validarProducto(datos: DatosProducto) {
   }
   // Si escribió a mano una de la lista («Kg», «unidades»), se guarda la de la lista.
   const deLista = UNIDADES.find((u) => mismaClave(u.id, unidad) || mismaClave(u.singular, unidad) || mismaClave(u.plural, unidad));
-  return { nombre, unidad: deLista?.id ?? unidad, minimo };
+  let presentacion: Presentacion | null = null;
+  if (datos.presentacion) {
+    const nombreP = texto(datos.presentacion.nombre, 'cómo se llama la presentación', true);
+    if (nombreP.length > 30) throw new ErrorDeDatos('El nombre de la presentación es demasiado largo.');
+    const equivale = datos.presentacion.equivale;
+    if (!Number.isSafeInteger(equivale) || equivale <= 0 || equivale > MAX_CANTIDAD) throw new ErrorDeDatos('Revisá cuánto trae cada presentación.');
+    presentacion = { nombre: nombreP, equivale };
+  }
+  return { nombre, unidad: deLista?.id ?? unidad, minimo, presentacion };
 }
 
 async function nombreLibre(db: BaseFinanzas, perfilId: string, nombre: string, salvoId?: string) {
@@ -122,7 +130,23 @@ export type DatosStock = {
   nota?: string;
   /** Solo en compra y venta. Sin ella se mueve el stock y la plata no. */
   plata?: PlataStock | null;
+  /** Si la cantidad está en la presentación del producto (maples) y no en su unidad (unidades). */
+  enPresentacion?: boolean;
 };
+
+/**
+ * Pasa una cantidad escrita en presentaciones a la unidad del producto: 2 maples de 30 → 60 unidades.
+ * Si no da exacto (2,5 maples de 25 huevos = 62,5 huevos), avisa en vez de redondear.
+ */
+export function aUnidadDelProducto(producto: Producto, cantidad: number): number {
+  const p = producto.presentacion;
+  if (!p) throw new ErrorDeDatos('Este producto no tiene otra presentación.');
+  const total = (cantidad * p.equivale) / ESCALA;
+  if (!Number.isSafeInteger(total) || (definicionDe(producto.unidad).entera && total % ESCALA !== 0)) {
+    throw new ErrorDeDatos(`No da justo en ${definicionDe(producto.unidad).plural}. Revisá la cantidad.`);
+  }
+  return total;
+}
 
 const SIN_STOCK = (disponible: number, unidad: string) =>
   `No alcanza: hay ${formatCantidad(disponible, unidad)}. Si en realidad tenés más, primero cargá un ajuste.`;
@@ -135,13 +159,14 @@ const SIN_STOCK = (disponible: number, unidad: string) =>
 export async function registrarStock(productoId: string, datos: DatosStock, db: BaseFinanzas = dbPorDefecto): Promise<string> {
   if (!['compra', 'uso', 'venta', 'ajuste'].includes(datos.tipo)) throw new ErrorDeDatos('Tipo de movimiento desconocido.');
   const esAjuste = datos.tipo === 'ajuste';
-  const cantidad = datos.cantidad;
-  if (!Number.isSafeInteger(cantidad) || cantidad < (esAjuste ? 0 : 1) || cantidad > MAX_CANTIDAD) {
+  const escrita = datos.cantidad;
+  if (esAjuste && datos.enPresentacion) throw new ErrorDeDatos('El ajuste se cuenta en la unidad del producto.');
+  if (!Number.isSafeInteger(escrita) || escrita < (esAjuste ? 0 : 1) || escrita > MAX_CANTIDAD) {
     throw new ErrorDeDatos(esAjuste ? 'Escribí cuánto hay al contar.' : 'Revisá la cantidad: tiene que ser mayor que cero.');
   }
   if (esAjuste && datos.plata) throw new ErrorDeDatos('Un ajuste no mueve plata.');
   // El uso no mueve plata: lo que se gastó se anotó al comprar.
-  if (datos.tipo === 'uso' && datos.plata) throw new ErrorDeDatos('El uso no mueve plata: el gasto se anota en la compra.');
+  if (datos.tipo === 'uso' && datos.plata) throw new ErrorDeDatos('El consumo no mueve plata: el gasto se anota en la compra.');
   const nota = texto(datos.nota, 'la nota');
   const dia = fecha(datos.fecha);
   const id = crypto.randomUUID();
@@ -150,6 +175,11 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
     const producto = await productoVigente(db, productoId);
     if (producto.archivado) throw new ErrorDeDatos(`«${producto.nombre}» está archivado. Desarchivalo para cargarle movimientos.`);
     await perfilVigente(db, producto.perfilId);
+    const cantidad = datos.enPresentacion ? aUnidadDelProducto(producto, escrita) : escrita;
+    if (cantidad > MAX_CANTIDAD) throw new ErrorDeDatos('Revisá la cantidad.');
+    const comoSeEscribio = datos.enPresentacion
+      ? formatCantidad(escrita, producto.presentacion!.nombre)
+      : formatCantidad(cantidad, producto.unidad);
     const actual = stockActual(await db.stock.where('productoId').equals(productoId).toArray());
 
     let conSigno: number;
@@ -166,7 +196,7 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
     if (datos.plata) {
       const clase = datos.tipo === 'compra' ? 'gasto' : 'ingreso';
       const concepto =
-        datos.plata.concepto?.trim() || `${datos.tipo === 'compra' ? 'Compra' : 'Venta'} de ${producto.nombre} (${formatCantidad(cantidad, producto.unidad)})`;
+        datos.plata.concepto?.trim() || `${datos.tipo === 'compra' ? 'Compra' : 'Venta'} de ${producto.nombre} (${comoSeEscribio})`;
       const validos = await validarMovimiento(db, producto.perfilId, {
         clase,
         cuentaId: datos.plata.cuentaId,

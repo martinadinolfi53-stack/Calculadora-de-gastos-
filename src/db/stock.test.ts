@@ -166,6 +166,21 @@ describe('movimientos de stock', () => {
     expect(await stockDe(harina)).toBe(25_000);
   });
 
+  it('maples: se compra por maple y el stock cuenta huevos', async () => {
+    const { perfilId, cuentaId } = await negocio();
+    const huevos = await crearProducto(perfilId, { nombre: 'Huevos', unidad: 'unidad', minimo: null, presentacion: { nombre: 'maple', equivale: 30_000 } }, db);
+    await registrarStock(huevos, { tipo: 'compra', cantidad: 2000, enPresentacion: true, fecha: HOY, plata: { importe: 50_000, cuentaId, categoriaId: null } }, db);
+    expect(await stockDe(huevos)).toBe(60_000); // 2 maples = 60 huevos
+    const [gasto] = await db.movimientos.toArray();
+    expect(gasto.concepto).toBe('Compra de Huevos (2 maples)');
+    await registrarStock(huevos, { tipo: 'uso', cantidad: 4000, fecha: HOY }, db); // 4 huevos
+    expect(await stockDe(huevos)).toBe(56_000);
+    // Medio maple de 30 da 15 huevos justos; un tercio no da justo.
+    await registrarStock(huevos, { tipo: 'compra', cantidad: 500, enPresentacion: true, fecha: HOY }, db);
+    expect(await stockDe(huevos)).toBe(71_000);
+    await expect(registrarStock(huevos, { tipo: 'compra', cantidad: 333, enPresentacion: true, fecha: HOY }, db)).rejects.toThrow('No da justo');
+  });
+
   it('avisa cuando queda poco', async () => {
     const { harina } = await negocio();
     const producto = (await db.productos.get(harina))!;

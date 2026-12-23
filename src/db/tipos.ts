@@ -111,8 +111,16 @@ export type Producto = Registro & {
   unidad: string;
   /** Milésimas. Por debajo de esto se avisa «queda poco»; null si no se quiere aviso. */
   minimo: number | null;
+  /**
+   * Cómo se compra, si no es por la unidad del producto: «maple» que trae 30 unidades.
+   * equivale: milésimas de la unidad del producto que trae cada una (30 unidades → 30000).
+   * El stock siempre se guarda en la unidad del producto.
+   */
+  presentacion?: Presentacion | null;
   archivado: boolean;
 };
+
+export type Presentacion = { nombre: string; equivale: number };
 
 /** Compra (entra), uso o consumo (sale sin plata), venta (sale) o ajuste por conteo, pérdida o rotura (entra o sale). */
 export type TipoStock = 'compra' | 'uso' | 'venta' | 'ajuste';
