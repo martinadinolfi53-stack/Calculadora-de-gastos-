@@ -14,9 +14,21 @@ const categoriasEnOrden = (a: { nombre: string }, b: { nombre: string }) => {
   return otros(a.nombre) - otros(b.nombre) || porNombre(a, b);
 };
 
-/** undefined mientras carga; después, la lista (vacía si no hay). */
+/** Perfiles en uso. undefined mientras carga; después, la lista (vacía si no hay). */
 export function usePerfiles(): Perfil[] | undefined {
   return useLiveQuery(async () => (await db.perfiles.toArray()).filter((p) => vigente(p) && !p.archivado).sort(porNombre));
+}
+
+export function usePerfilesArchivados(): Perfil[] | undefined {
+  return useLiveQuery(async () => (await db.perfiles.toArray()).filter((p) => vigente(p) && p.archivado).sort(porNombre));
+}
+
+/**
+ * Las cuentas y categorías archivadas se traen igual (con su marca): los movimientos viejos
+ * las siguen mostrando y los saldos las siguen contando. Para elegir al cargar, usar `paraElegir`.
+ */
+export function paraElegir<T extends { id: string; archivada: boolean }>(lista: T[], actualId?: string | null): T[] {
+  return lista.filter((x) => !x.archivada || x.id === actualId);
 }
 
 /** undefined mientras carga; null si no hay perfil activo. */
@@ -28,22 +40,24 @@ export function usePerfilActivo(): Perfil | null | undefined {
   });
 }
 
+/** Todas las cuentas vigentes del perfil, archivadas incluidas. */
 export function useCuentas(perfilId: string | undefined): Cuenta[] | undefined {
   return useLiveQuery(
     async () =>
       perfilId
-        ? (await db.cuentas.where('perfilId').equals(perfilId).toArray()).filter((c) => vigente(c) && !c.archivada).sort(porNombre)
+        ? (await db.cuentas.where('perfilId').equals(perfilId).toArray()).filter(vigente).sort(porNombre)
         : [],
     [perfilId],
   );
 }
 
+/** Todas las categorías vigentes del perfil, archivadas incluidas. */
 export function useCategorias(perfilId: string | undefined): Categoria[] | undefined {
   return useLiveQuery(
     async () =>
       perfilId
         ? (await db.categorias.where('perfilId').equals(perfilId).toArray())
-            .filter((c) => vigente(c) && !c.archivada)
+            .filter(vigente)
             .sort(categoriasEnOrden)
         : [],
     [perfilId],
@@ -64,6 +78,10 @@ export function useMovimiento(id: string | undefined): Movimiento | null | undef
 
 export function useCuenta(id: string | undefined): Cuenta | null | undefined {
   return useLiveQuery(async () => (id ? ((await db.cuentas.get(id)) ?? null) : null), [id]);
+}
+
+export function useCategoria(id: string | undefined): Categoria | null | undefined {
+  return useLiveQuery(async () => (id ? ((await db.categorias.get(id)) ?? null) : null), [id]);
 }
 
 export function usePerfil(id: string | undefined): Perfil | null | undefined {

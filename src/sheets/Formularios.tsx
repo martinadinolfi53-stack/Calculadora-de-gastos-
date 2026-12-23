@@ -6,6 +6,8 @@ import { useToast } from '../components/toast';
 import { AmountField, EmptyState, Field, Notice, Segmented } from '../components/ui';
 import { COLORES, HUE_POR_DEFECTO, ICONOS, iconoDePerfil } from '../components/perfil-visual';
 import {
+  paraElegir,
+  useCategoria,
   useCategorias,
   useCuenta,
   useCuentas,
@@ -22,7 +24,14 @@ import {
 } from '../db/consultas';
 import {
   ErrorDeDatos,
+  archivarCategoria,
+  archivarCuenta,
+  archivarPerfil,
   borrarMovimiento,
+  crearCategoria,
+  desarchivarCuenta,
+  desarchivarPerfil,
+  renombrarCategoria,
   borrarProgramado,
   confirmarVencimiento,
   crearCuenta,
@@ -41,12 +50,13 @@ import {
   registrarMovimiento,
 } from '../db/servicios';
 import type { DatosMovimiento, DatosProgramado } from '../db/servicios';
-import type { Categoria, Cuenta, Movimiento, Perfil, Programado, TipoCuenta, Vencimiento } from '../db/tipos';
+import type { Categoria, ClaseCategoria, Cuenta, Movimiento, Perfil, Programado, TipoCuenta, Vencimiento } from '../db/tipos';
+import { saldoCuenta } from '../lib/saldos';
 import { PERIODICIDADES } from '../lib/recurrencias';
 import type { Periodicidad, Unidad } from '../lib/recurrencias';
 import { navigate } from '../lib/router';
 import type { Currency } from '../lib/money';
-import { parseAmount } from '../lib/money';
+import { formatMoney, parseAmount } from '../lib/money';
 import { addDays, formatDate, todayISO } from '../lib/dates';
 
 type FormSheetProps = {
@@ -221,10 +231,12 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
     );
   }
   if (!perfilId) return <FaltaAlgo title={title} que="perfil" />;
-  if (cuentas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
+  // Archivadas no se ofrecen, salvo la que ya tiene el movimiento que se edita.
+  const elegibles = paraElegir(cuentas, movimiento?.cuentaId);
+  if (elegibles.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
 
   const cuentaInicial =
-    movimiento?.cuentaId ?? (cuentas.some((c) => c.id === ultima) ? ultima! : cuentas[0].id);
+    movimiento?.cuentaId ?? (elegibles.some((c) => c.id === ultima) ? ultima! : elegibles[0].id);
   const vigentes = new Map(programados.filter((p) => p.sentido === tipo).map((p) => [p.id, p]));
   const enUnaSemana = addDays(todayISO(), 7);
   const sugeridos = vencimientos
@@ -237,8 +249,8 @@ export function MovimientoForm({ tipo, id }: { tipo: 'gasto' | 'ingreso'; id?: s
       tipo={movimiento?.clase ?? tipo}
       perfilId={perfilId}
       movimiento={movimiento ?? undefined}
-      cuentas={cuentas}
-      categorias={categorias}
+      cuentas={elegibles}
+      categorias={paraElegir(categorias, movimiento?.categoriaId)}
       cuentaInicial={cuentaInicial}
     />
   );
@@ -329,6 +341,7 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
             <option key={c.id} value={c.id}>
               {c.nombre}
               {c.moneda === 'USD' ? ' (USD)' : ''}
+              {c.archivada ? ' · archivada' : ''}
             </option>
           ))}
         </select>
@@ -341,6 +354,7 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
             .map((c) => (
               <option key={c.id} value={c.id}>
                 {c.nombre}
+                {c.archivada ? ' · archivada' : ''}
               </option>
             ))}
         </select>
@@ -370,7 +384,7 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
 /** Lista de cuentas del perfil activo para las hojas que todavía son vista previa. */
 function CuentaSelectPrevia({ label }: { label: string }) {
   const activo = usePerfilActivo();
-  const cuentas = useCuentas(activo?.id) ?? [];
+  const cuentas = paraElegir(useCuentas(activo?.id) ?? []);
   return (
     <Field label={label}>
       <select className="input" defaultValue="">
@@ -470,20 +484,21 @@ export function ProgramadoForm({ sentido, id }: { sentido: 'gasto' | 'ingreso'; 
     );
   }
   if (!perfilId) return <FaltaAlgo title={title} que="perfil" />;
-  if (cuentas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
+  const elegibles = paraElegir(cuentas, programado?.cuentaId);
+  if (elegibles.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
 
   const proximo = programado
     ? proximoPendiente(vencimientos.filter((v) => v.programadoId === programado.id), todayISO())?.fecha ?? programado.fechaAncla
     : todayISO();
-  const cuentaInicial = programado?.cuentaId ?? (cuentas.some((c) => c.id === ultima) ? ultima! : cuentas[0].id);
+  const cuentaInicial = programado?.cuentaId ?? (elegibles.some((c) => c.id === ultima) ? ultima! : elegibles[0].id);
   return (
     <ProgramadoCampos
       title={title}
       sentido={programado?.sentido ?? sentido}
       perfilId={perfilId}
       programado={programado ?? undefined}
-      cuentas={cuentas}
-      categorias={categorias}
+      cuentas={elegibles}
+      categorias={paraElegir(categorias, programado?.categoriaId)}
       cuentaInicial={cuentaInicial}
       proximo={proximo}
     />
@@ -595,6 +610,7 @@ function ProgramadoCampos({ title, sentido, perfilId, programado, cuentas, categ
             <option key={c.id} value={c.id}>
               {c.nombre}
               {c.moneda === 'USD' ? ' (USD)' : ''}
+              {c.archivada ? ' · archivada' : ''}
             </option>
           ))}
         </select>
@@ -607,6 +623,7 @@ function ProgramadoCampos({ title, sentido, perfilId, programado, cuentas, categ
             .map((c) => (
               <option key={c.id} value={c.id}>
                 {c.nombre}
+                {c.archivada ? ' · archivada' : ''}
               </option>
             ))}
         </select>
@@ -650,9 +667,10 @@ export function ConfirmarForm({ id }: { id?: string }) {
       </Sheet>
     );
   }
-  if (cuentas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
-  const cuentaInicial = cuentas.some((c) => c.id === programado.cuentaId) ? programado.cuentaId : cuentas[0].id;
-  return <ConfirmarCampos title={title} venc={venc} esGasto={esGasto} cuentas={cuentas} cuentaInicial={cuentaInicial} />;
+  const activas = paraElegir(cuentas);
+  if (activas.length === 0) return <FaltaAlgo title={title} que="cuenta" />;
+  const cuentaInicial = activas.some((c) => c.id === programado.cuentaId) ? programado.cuentaId : activas[0].id;
+  return <ConfirmarCampos title={title} venc={venc} esGasto={esGasto} cuentas={activas} cuentaInicial={cuentaInicial} />;
 }
 
 type ConfirmarCamposProps = { title: string; venc: Vencimiento; esGasto: boolean; cuentas: Cuenta[]; cuentaInicial: string };
@@ -689,6 +707,7 @@ function ConfirmarCampos({ title, venc, esGasto, cuentas, cuentaInicial }: Confi
             <option key={c.id} value={c.id}>
               {c.nombre}
               {c.moneda === 'USD' ? ' (USD)' : ''}
+              {c.archivada ? ' · archivada' : ''}
             </option>
           ))}
         </select>
@@ -730,10 +749,15 @@ export function CuentaForm({ id }: { id?: string }) {
   }
   if (!id && !activo) return <FaltaAlgo title={title} que="perfil" />;
   const tieneMovimientos = Boolean(cuenta && movimientos.some((m) => m.cuentaId === cuenta.id));
-  return <CuentaCampos perfilId={cuenta?.perfilId ?? activo!.id} cuenta={cuenta ?? undefined} monedaFija={tieneMovimientos} />;
+  const saldo = cuenta ? saldoCuenta(cuenta, movimientos) : 0;
+  return (
+    <CuentaCampos perfilId={cuenta?.perfilId ?? activo!.id} cuenta={cuenta ?? undefined} monedaFija={tieneMovimientos} saldoHoy={saldo} />
+  );
 }
 
-function CuentaCampos({ perfilId, cuenta, monedaFija }: { perfilId: string; cuenta?: Cuenta; monedaFija: boolean }) {
+type CuentaCamposProps = { perfilId: string; cuenta?: Cuenta; monedaFija: boolean; saldoHoy: number };
+
+function CuentaCampos({ perfilId, cuenta, monedaFija, saldoHoy }: CuentaCamposProps) {
   const { closeSaved } = useSheets();
   const { show } = useToast();
   const [nombre, setNombre] = useState(cuenta?.nombre ?? '');
@@ -758,8 +782,32 @@ function CuentaCampos({ perfilId, cuenta, monedaFija }: { perfilId: string; cuen
     }
   };
 
+  // Archivar no borra nada y se deshace desde el aviso o desde «Archivadas».
+  const archivar = cuenta
+    ? cuenta.archivada
+      ? {
+          label: 'Desarchivar',
+          action: async () => {
+            await desarchivarCuenta(cuenta.id);
+            closeSaved();
+            show(`${cuenta.nombre}: vuelve a estar en uso`, () => archivarCuenta(cuenta.id));
+          },
+        }
+      : {
+          label: 'Archivar',
+          action: async () => {
+            await archivarCuenta(cuenta.id);
+            closeSaved();
+            show(`${cuenta.nombre} archivada`, () => desarchivarCuenta(cuenta.id));
+          },
+        }
+    : undefined;
+
   return (
-    <FormSheet title={cuenta ? 'Editar cuenta' : 'Nueva cuenta'} onSave={onSave}>
+    <FormSheet title={cuenta ? 'Editar cuenta' : 'Nueva cuenta'} onSave={onSave} secundaria={archivar}>
+      {cuenta?.archivada && (
+        <Notice>Está archivada: no aparece para cargar gastos ni ingresos. Sus movimientos se conservan.</Notice>
+      )}
       <Field label="Nombre">
         <input
           className="input"
@@ -806,6 +854,98 @@ function CuentaCampos({ perfilId, cuenta, monedaFija }: { perfilId: string; cuen
             ? 'Las compras con tarjeta se cuentan como gasto el día que comprás; la deuda baja cuando la pagás.'
             : 'Es el punto de partida: desde acá la app suma y resta tus movimientos.'}
       </p>
+      {cuenta && !cuenta.archivada && (
+        <p className="hint">
+          «Archivar» la saca de la lista cuando ya no la usás, sin borrar sus movimientos.
+          {saldoHoy !== 0 &&
+            ` Hoy tiene ${formatMoney(Math.abs(saldoHoy), cuenta.moneda)}${saldoHoy < 0 ? ' en contra' : ''}: aunque la archives, ese saldo sigue contando en el total.`}
+        </p>
+      )}
+    </FormSheet>
+  );
+}
+
+/* ---------- Categorías ---------- */
+
+export function CategoriaForm({ id }: { id?: string }) {
+  const activo = usePerfilActivo();
+  const categoria = useCategoria(id);
+  const title = id ? 'Editar categoría' : 'Nueva categoría';
+  if (activo === undefined || categoria === undefined) return null;
+  if (id && (!categoria || categoria.borrado)) {
+    return (
+      <Sheet title={title}>
+        <p className="hint">Esta categoría ya no existe.</p>
+      </Sheet>
+    );
+  }
+  if (!id && !activo) return <FaltaAlgo title={title} que="perfil" />;
+  return <CategoriaCampos perfilId={categoria?.perfilId ?? activo!.id} categoria={categoria ?? undefined} />;
+}
+
+function CategoriaCampos({ perfilId, categoria }: { perfilId: string; categoria?: Categoria }) {
+  const { closeSaved } = useSheets();
+  const { show } = useToast();
+  const [nombre, setNombre] = useState(categoria?.nombre ?? '');
+  const [clase, setClase] = useState<ClaseCategoria>(categoria?.clase ?? 'gasto');
+
+  const onSave = async () => {
+    if (categoria) {
+      const anterior = categoria.nombre;
+      await renombrarCategoria(categoria.id, nombre);
+      closeSaved();
+      const nuevo = nombre.trim();
+      if (anterior !== nuevo) show(`«${anterior}» ahora se llama «${nuevo}»`, () => renombrarCategoria(categoria.id, anterior));
+    } else {
+      const nueva = await crearCategoria(perfilId, { nombre, clase });
+      closeSaved();
+      show('Categoría creada', () => archivarCategoria(nueva));
+    }
+  };
+
+  const archivar = categoria
+    ? {
+        label: categoria.archivada ? 'Desarchivar' : 'Archivar',
+        action: async () => {
+          const archivada = !categoria.archivada;
+          await archivarCategoria(categoria.id, archivada);
+          closeSaved();
+          show(
+            archivada ? `${categoria.nombre} archivada` : `${categoria.nombre}: vuelve a estar en uso`,
+            () => archivarCategoria(categoria.id, !archivada),
+          );
+        },
+      }
+    : undefined;
+
+  return (
+    <FormSheet title={categoria ? 'Editar categoría' : 'Nueva categoría'} onSave={onSave} secundaria={archivar}>
+      {categoria?.archivada && <Notice>Está archivada: no aparece al cargar. Los movimientos que la usan la siguen mostrando.</Notice>}
+      <Field label="Nombre">
+        <input
+          className="input"
+          autoComplete="off"
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          placeholder={clase === 'gasto' ? 'Por ejemplo: Mascotas, Gimnasio' : 'Por ejemplo: Aguinaldo, Alquiler cobrado'}
+        />
+      </Field>
+      {!categoria && (
+        <Segmented
+          label="Es de"
+          value={clase}
+          onChange={setClase}
+          options={[
+            { value: 'gasto', label: 'Gastos' },
+            { value: 'ingreso', label: 'Ingresos' },
+          ]}
+        />
+      )}
+      <p className="hint">
+        {categoria
+          ? 'Si le cambiás el nombre, cambia también en los movimientos que ya la usan. «Archivar» la saca de la lista sin tocar esos movimientos.'
+          : 'Aparece al cargar un gasto o un ingreso, según lo que elijas.'}
+      </p>
     </FormSheet>
   );
 }
@@ -828,6 +968,7 @@ export function PerfilForm({ id }: { id?: string }) {
 
 function PerfilCampos({ perfil, primero }: { perfil?: Perfil; primero: boolean }) {
   const { closeSaved } = useSheets();
+  const activo = usePerfilActivo();
   const { show } = useToast();
   const [nombre, setNombre] = useState(perfil?.nombre ?? (primero ? 'Personal' : ''));
   const [tipo, setTipo] = useState<'personal' | 'negocio'>(perfil?.tipo ?? (primero ? 'personal' : 'negocio'));
@@ -851,8 +992,35 @@ function PerfilCampos({ perfil, primero }: { perfil?: Perfil; primero: boolean }
     if (primero) navigator.storage?.persist?.().catch(() => undefined);
   };
 
+  const archivar = perfil
+    ? perfil.archivado
+      ? {
+          label: 'Desarchivar',
+          action: async () => {
+            await desarchivarPerfil(perfil.id);
+            closeSaved();
+            show(`${perfil.nombre}: vuelve a estar en uso`, () => archivarPerfil(perfil.id));
+          },
+        }
+      : {
+          label: 'Archivar',
+          action: async () => {
+            const eraActivo = activo?.id === perfil.id;
+            await archivarPerfil(perfil.id);
+            closeSaved();
+            show(`${perfil.nombre} archivado`, async () => {
+              await desarchivarPerfil(perfil.id);
+              if (eraActivo) await elegirPerfilActivo(perfil.id);
+            });
+          },
+        }
+    : undefined;
+
   return (
-    <FormSheet title={perfil ? 'Editar perfil' : 'Nuevo perfil'} onSave={onSave}>
+    <FormSheet title={perfil ? 'Editar perfil' : 'Nuevo perfil'} onSave={onSave} secundaria={archivar}>
+      {perfil?.archivado && (
+        <Notice>Está archivado: no aparece para elegir. Sus cuentas y movimientos se conservan.</Notice>
+      )}
       <Field label="Nombre">
         <input
           className="input"
@@ -877,6 +1045,9 @@ function PerfilCampos({ perfil, primero }: { perfil?: Perfil; primero: boolean }
             ? 'Arranca con categorías como Supermercado, Servicios, Transporte y Sueldo.'
             : 'Arranca con categorías como Mercadería e insumos, Sueldos, Impuestos y Ventas.'}
         </p>
+      )}
+      {perfil && !perfil.archivado && (
+        <p className="hint">«Archivar» lo saca de la lista cuando ya no lo usás, sin borrar sus cuentas ni sus movimientos.</p>
       )}
       <div className="field">
         <span>Color</span>
