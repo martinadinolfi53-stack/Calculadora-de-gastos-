@@ -54,6 +54,8 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
   const [eleccion, setEleccion] = useState(producto ? (deLista ? producto.unidad : OTRA) : 'unidad');
   const [otra, setOtra] = useState(deLista ? '' : (producto?.unidad ?? ''));
   const [minimo, setMinimo] = useState(producto?.minimo != null ? cantidadEditable(producto.minimo) : '');
+  const [inicial, setInicial] = useState('');
+  const [conAviso, setConAviso] = useState(producto?.minimo != null);
   const [conPresentacion, setConPresentacion] = useState(Boolean(producto?.presentacion));
   const [presNombre, setPresNombre] = useState(producto?.presentacion?.nombre ?? '');
   const [presTrae, setPresTrae] = useState(producto?.presentacion ? cantidadEditable(producto.presentacion.equivale) : '');
@@ -66,7 +68,8 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
       if (presNombre.trim() === '') throw new ErrorDeDatos('Escribí cómo se compra, por ejemplo «maple».');
       presentacion = { nombre: presNombre.trim(), equivale: leerCantidad(presTrae, unidad) };
     }
-    return { nombre, unidad, minimo: minimo.trim() === '' ? null : leerCantidad(minimo, unidad, true), presentacion };
+    if (conAviso && minimo.trim() === '') throw new ErrorDeDatos('Escribí con cuánto querés el aviso, o desmarcá «Avisarme cuando quede poco».');
+    return { nombre, unidad, minimo: conAviso ? leerCantidad(minimo, unidad, true) : null, presentacion };
   };
 
   const onSave = async () => {
@@ -76,7 +79,8 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
       closeSaved();
       show('Producto actualizado', () => editarProducto(producto.id, anterior));
     } else {
-      const nuevo = await crearProducto(perfilId, datos());
+      const d = datos();
+      const nuevo = await crearProducto(perfilId, d, undefined, inicial.trim() === '' ? 0 : leerCantidad(inicial, d.unidad, true));
       // Cerrar la hoja vuelve atrás en el historial: recién después se abre la ficha del producto.
       if (window.history.state?.sheet) window.addEventListener('popstate', () => navigate(`/mas/stock/${nuevo}`), { once: true });
       else navigate(`/mas/stock/${nuevo}`);
@@ -162,8 +166,26 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
           <p className="hint">Al comprar elegís si escribís en {presNombre.trim() || 'esa presentación'} o en {UNIDADES.find((u) => u.id === unidad)?.plural ?? unidad}. El stock se cuenta siempre en {UNIDADES.find((u) => u.id === unidad)?.plural ?? unidad}.</p>
         </>
       )}
-      <CantidadField label="Avisarme cuando queden (opcional)" value={minimo} onChange={setMinimo} unidad={unidad || 'unidad'} />
-      <p className="hint">Si hay esa cantidad o menos, en Stock aparece «Queda poco». Dejalo vacío si no querés aviso.</p>
+      {!producto && (
+        <>
+          <CantidadField label="¿Cuánto tenés ahora? (opcional)" value={inicial} onChange={setInicial} unidad={unidad || 'unidad'} />
+          <p className="hint">
+            Lo que ya tenés guardado, por ejemplo 5 kg de carne. Queda como «Stock inicial» en el historial y no mueve plata.
+            Después, cada compra suma y cada consumo o venta resta.
+          </p>
+        </>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={conAviso} onChange={(e) => setConAviso(e.target.checked)} />
+        <span>
+          Avisarme cuando quede poco
+          <br />
+          <span className="row-sub">En Stock el producto se marca en rojo con «Queda poco».</span>
+        </span>
+      </label>
+      {conAviso && (
+        <CantidadField label="Avisarme cuando tenga esto o menos" value={minimo} onChange={setMinimo} unidad={unidad || 'unidad'} />
+      )}
     </FormSheet>
   );
 }

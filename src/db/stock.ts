@@ -16,6 +16,7 @@ import {
   validarMovimiento,
 } from './servicios';
 import { ESCALA, UNIDADES, definicionDe, formatCantidad } from '../lib/cantidades';
+import { todayISO } from '../lib/dates';
 
 const MAX_CANTIDAD = 999_999_999_999;
 const mismaClave = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0;
@@ -72,15 +73,38 @@ async function productoVigente(db: BaseFinanzas, id: string): Promise<Producto> 
   return producto;
 }
 
-/** Solo los perfiles de negocio llevan stock. */
-export async function crearProducto(perfilId: string, datos: DatosProducto, db: BaseFinanzas = dbPorDefecto): Promise<string> {
+/**
+ * Solo los perfiles de negocio llevan stock.
+ * `inicial` (milésimas, en la unidad del producto): lo que ya hay al crearlo, por ejemplo 5 kg de carne.
+ * Se guarda como un ajuste «Stock inicial» de hoy: queda en el historial y no mueve plata.
+ */
+export async function crearProducto(
+  perfilId: string,
+  datos: DatosProducto,
+  db: BaseFinanzas = dbPorDefecto,
+  inicial = 0,
+  hoy: string = todayISO(),
+): Promise<string> {
   const validos = validarProducto(datos);
+  if (!Number.isSafeInteger(inicial) || inicial < 0 || inicial > MAX_CANTIDAD) throw new ErrorDeDatos('Revisá cuánto tenés ahora.');
   const producto: Producto = { ...nuevoRegistro(), perfilId, ...validos, archivado: false };
-  await db.transaction('rw', db.perfiles, db.productos, async () => {
+  await db.transaction('rw', db.perfiles, db.productos, db.stock, async () => {
     const perfil = await perfilVigente(db, perfilId);
     if (perfil.tipo !== 'negocio') throw new ErrorDeDatos('El stock se lleva en los perfiles de negocio.');
     await nombreLibre(db, perfilId, validos.nombre);
     await db.productos.add(producto);
+    if (inicial > 0) {
+      await db.stock.add({
+        ...nuevoRegistro(),
+        perfilId,
+        productoId: producto.id,
+        tipo: 'ajuste',
+        cantidad: inicial,
+        fecha: hoy,
+        nota: 'Stock inicial',
+        movimientoId: null,
+      });
+    }
   });
   return producto.id;
 }
