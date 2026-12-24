@@ -72,6 +72,17 @@ describe('productos', () => {
     await expect(crearProducto(personal, { nombre: 'Harina', unidad: 'kg', minimo: null }, db)).rejects.toThrow(ErrorDeDatos);
   });
 
+  it('al crearlo se puede decir cuánto hay: queda como «Stock inicial» sin mover plata', async () => {
+    const { perfilId, cuentaId } = await negocio();
+    const carne = await crearProducto(perfilId, { nombre: 'Carne', unidad: 'kg', minimo: null }, db, 5500, HOY);
+    expect(await stockDe(carne)).toBe(5500);
+    const [mov] = await db.stock.where('productoId').equals(carne).toArray();
+    expect(mov).toMatchObject({ tipo: 'ajuste', nota: 'Stock inicial', fecha: HOY, movimientoId: null });
+    expect(await saldo(cuentaId)).toBe(1_000_000);
+    const pan = await crearProducto(perfilId, { nombre: 'Pan', unidad: 'unidad', minimo: null }, db);
+    expect(await db.stock.where('productoId').equals(pan).count()).toBe(0);
+  });
+
   it('no repite nombres y reconoce unidades escritas a mano', async () => {
     const { perfilId } = await negocio();
     await expect(crearProducto(perfilId, { nombre: 'harina', unidad: 'kg', minimo: null }, db)).rejects.toThrow('Ya tenés');
