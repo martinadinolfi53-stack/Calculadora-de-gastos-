@@ -9,6 +9,8 @@ import { DetalleFijo, Fijos } from './screens/Fijos';
 import { Inicio } from './screens/Inicio';
 import { Apariencia, Categorias, Consolidado, Estadisticas, Mas, Perfiles } from './screens/Mas';
 import { Respaldo } from './screens/Respaldo';
+import { Pendientes } from './screens/Pendientes';
+import { PagarForm, PagarVariosForm } from './sheets/Pagar';
 import { Movimientos } from './screens/Movimientos';
 import { DetalleProducto, Stock } from './screens/Stock';
 import { ProductoForm, StockForm, StockMovSheet } from './sheets/StockForms';
@@ -41,6 +43,7 @@ const SCREENS: Record<string, () => JSX.Element> = {
   '/mas/respaldo': Respaldo,
   '/mas/apariencia': Apariencia,
   '/mas/stock': Stock,
+  '/pendientes': Pendientes,
 };
 
 function NoEncontrada() {
@@ -95,6 +98,10 @@ function CurrentSheet({ name, id }: { name: SheetName; id?: string }) {
       return <StockForm tipo="ajuste" productoId={id} />;
     case 'stock-mov':
       return <StockMovSheet id={id} />;
+    case 'pagar':
+      return <PagarForm id={id} />;
+    case 'pagar-varios':
+      return <PagarVariosForm id={id} />;
   }
 }
 

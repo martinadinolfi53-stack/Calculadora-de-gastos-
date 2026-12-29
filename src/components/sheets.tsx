@@ -18,7 +18,9 @@ export type SheetName =
   | 'stock-uso'
   | 'stock-venta'
   | 'stock-ajuste'
-  | 'stock-mov';
+  | 'stock-mov'
+  | 'pagar'
+  | 'pagar-varios';
 
 type SheetApi = {
   current: SheetName | null;

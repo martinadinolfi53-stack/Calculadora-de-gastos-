@@ -13,6 +13,7 @@ import {
   useProducto,
   useStock,
   useUltimaCuenta,
+  useUnPorPagar,
 } from '../db/consultas';
 import { ErrorDeDatos } from '../db/servicios';
 import { archivarProducto, borrarStock, crearProducto, deshacerBorrarStock, editarProducto, registrarStock, stockActual } from '../db/stock';
@@ -22,6 +23,8 @@ import { UNIDADES, cantidadEditable, formatCantidad } from '../lib/cantidades';
 import { formatDate, todayISO } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 import { navigate } from '../lib/router';
+import { avisarQuedaPoco, cruzoElMinimo, esIPhone, estadoAvisos, pedirPermisoAvisos } from '../lib/avisos';
+import type { EstadoAvisos } from '../lib/avisos';
 import { FaltaAlgo, FormSheet, leerImporte } from './Formularios';
 
 /* ---------- Producto ---------- */
@@ -180,13 +183,49 @@ function ProductoCampos({ perfilId, producto, unidadFija }: { perfilId: string; 
         <span>
           Avisarme cuando quede poco
           <br />
-          <span className="row-sub">En Stock el producto se marca en rojo con «Queda poco».</span>
+          <span className="row-sub">En Stock el producto se marca en rojo con «Queda poco», y te puede llegar una notificación.</span>
         </span>
       </label>
       {conAviso && (
-        <CantidadField label="Avisarme cuando tenga esto o menos" value={minimo} onChange={setMinimo} unidad={unidad || 'unidad'} />
+        <>
+          <CantidadField label="Avisarme cuando tenga esto o menos" value={minimo} onChange={setMinimo} unidad={unidad || 'unidad'} />
+          <AvisosCelular />
+        </>
       )}
     </FormSheet>
+  );
+}
+
+/** Estado de las notificaciones en este celular, con el botón para permitirlas. */
+function AvisosCelular() {
+  const [estado, setEstado] = useState<EstadoAvisos>(estadoAvisos);
+  if (estado === 'permitido') {
+    return <p className="hint">Cuando un consumo o una venta lo deje en el mínimo, te llega una notificación a este celular.</p>;
+  }
+  if (estado === 'bloqueado') {
+    return (
+      <p className="hint">
+        Las notificaciones de esta app están bloqueadas en este celular. Para recibirlas, activalas en los ajustes del celular. Igual lo vas a ver
+        marcado en Stock.
+      </p>
+    );
+  }
+  if (estado === 'no-disponible') {
+    return (
+      <p className="hint">
+        {esIPhone()
+          ? 'Para que también te llegue una notificación en iPhone, agregá la app a la pantalla de inicio (Compartir › Agregar a inicio) y abrila desde ahí.'
+          : 'Este navegador no muestra notificaciones. Igual lo vas a ver marcado en Stock.'}
+      </p>
+    );
+  }
+  return (
+    <div className="sugerencia">
+      <span>¿Querés que además te llegue una notificación al celular?</span>
+      <button type="button" className="btn chip" onClick={async () => setEstado(await pedirPermisoAvisos())}>
+        Permitir
+      </button>
+    </div>
   );
 }
 
@@ -256,23 +295,42 @@ function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }
   const [importe, setImporte] = useState('');
   const [cuentaElegida, setCuentaId] = useState<string | null>(null);
   const [categoriaElegida, setCategoriaId] = useState<string | null>(null);
+  const [pendienteElegido, setPendiente] = useState(false);
   const conPlata = !sinPlata && cuentas.length > 0 && (conPlataElegido ?? true);
   const cuentaId = cuentaElegida !== null && cuentas.some((c) => c.id === cuentaElegida) ? cuentaElegida : cuentaInicial;
   const categoriaId = categoriaElegida ?? sugerida?.id ?? '';
   const moneda = cuentas.find((c) => c.id === cuentaId)?.moneda ?? 'UYU';
+  // La mercadería entra ya y la plata se paga después (a fin de mes, por ejemplo).
+  const pendiente = esCompra && conPlata && pendienteElegido;
   const hayTexto = formatCantidad(hay, producto.unidad);
 
   const onSave = async () => {
+    const leida = leerCantidad(cantidad, usaPresentacion ? producto.presentacion!.nombre : producto.unidad, esAjuste);
     const id = await registrarStock(producto.id, {
       tipo,
-      cantidad: leerCantidad(cantidad, usaPresentacion ? producto.presentacion!.nombre : producto.unidad, esAjuste),
+      cantidad: leida,
       enPresentacion: usaPresentacion,
       fecha,
       nota,
-      plata: conPlata ? { importe: leerImporte(importe), cuentaId, categoriaId: categoriaId || null } : null,
+      plata: conPlata ? { importe: leerImporte(importe), cuentaId, categoriaId: categoriaId || null, pendiente } : null,
     });
     closeSaved();
-    const texto = esAjuste ? 'Stock ajustado' : esUso ? 'Consumo guardado' : `${TITULOS[tipo]} guardada${conPlata ? (esCompra ? ' con su gasto' : ' con su ingreso') : ''}`;
+    // Si con esto llegó al mínimo, notificación en el celular (si la persona la permitió).
+    const despues = esAjuste ? leida : esCompra ? hay : hay - leida;
+    if (cruzoElMinimo(producto.minimo, hay, despues)) {
+      void avisarQuedaPoco(
+        producto.id,
+        `Queda poco: ${producto.nombre}`,
+        `Hay ${formatCantidad(despues, producto.unidad)} y tu mínimo es ${formatCantidad(producto.minimo!, producto.unidad)}. Acordate de comprar.`,
+      );
+    }
+    const texto = esAjuste
+      ? 'Stock ajustado'
+      : esUso
+        ? 'Consumo guardado'
+        : pendiente
+          ? 'Compra guardada · queda pendiente de pago'
+          : `${TITULOS[tipo]} guardada${conPlata ? (esCompra ? ' con su gasto' : ' con su ingreso') : ''}`;
     show(texto, () => borrarStock(id));
   };
 
@@ -307,21 +365,35 @@ function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }
                 {cuentas.length === 0
                   ? 'Para anotar la plata, primero creá una cuenta en Cuentas.'
                   : esCompra
-                    ? 'Desmarcalo si ya lo cargaste como gasto o si no la pagaste.'
+                    ? 'Desmarcalo si ya lo cargaste como gasto.'
                     : 'Desmarcalo si ya lo cargaste como ingreso o si no la cobraste.'}
               </span>
             </span>
           </label>
+          {conPlata && esCompra && (
+            <label className="check">
+              <input type="checkbox" checked={pendienteElegido} onChange={(e) => setPendiente(e.target.checked)} />
+              <span>
+                Pendiente de pago
+                <br />
+                <span className="row-sub">
+                  {pendienteElegido
+                    ? 'La mercadería entra al stock, pero la plata no se toca hasta que la pagues desde Pendientes de pago.'
+                    : 'Marcalo si se la pagás al proveedor más adelante, por ejemplo a fin de mes.'}
+                </span>
+              </span>
+            </label>
+          )}
           {conPlata && (
             <>
               <AmountField
-                label={esCompra ? 'Total pagado' : 'Total cobrado'}
+                label={pendiente ? 'Total a pagar' : esCompra ? 'Total pagado' : 'Total cobrado'}
                 value={importe}
                 onChange={setImporte}
                 tone={esCompra ? 'expense' : 'income'}
                 currency={moneda}
               />
-              <Field label={esCompra ? 'Cuenta' : 'Cuenta que recibe'}>
+              <Field label={pendiente ? 'Cuenta con la que pensás pagarla' : esCompra ? 'Cuenta' : 'Cuenta que recibe'}>
                 <select className="input" value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
                   {cuentas.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -348,14 +420,14 @@ function StockCampos({ tipo, producto, hay, cuentas, categorias, cuentaInicial }
       <Field label="Fecha">
         <input className="input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} required />
       </Field>
-      <Field label="Nota (opcional)">
+      <Field label={pendiente ? 'Proveedor (opcional)' : 'Nota (opcional)'}>
         <input
           className="input"
           autoComplete="off"
           value={nota}
           onChange={(e) => setNota(e.target.value)}
           placeholder={
-            esAjuste ? 'Por ejemplo: se venció, conteo de fin de mes' : esCompra ? 'Por ejemplo: proveedor' : esUso ? 'Por ejemplo: producción del día' : 'Por ejemplo: cliente'
+            esAjuste ? 'Por ejemplo: se venció, conteo de fin de mes' : esCompra ? (pendiente ? 'Por ejemplo: Panadería La Espiga' : 'Por ejemplo: proveedor') : esUso ? 'Por ejemplo: producción del día' : 'Por ejemplo: cliente'
           }
         />
       </Field>
@@ -373,9 +445,10 @@ export function StockMovSheet({ id }: { id?: string }) {
   const producto = useProducto(mov?.productoId);
   const plata = useMovimiento(mov?.movimientoId ?? undefined);
   const cuentas = useCuentas(mov?.perfilId);
+  const deuda = useUnPorPagar(mov?.porPagarId ?? undefined);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  if (mov === undefined || producto === undefined || plata === undefined || cuentas === undefined) return null;
+  if (mov === undefined || producto === undefined || plata === undefined || cuentas === undefined || deuda === undefined) return null;
   if (!mov || mov.borrado || !producto) {
     return (
       <Sheet title="Movimiento de stock">
@@ -423,7 +496,17 @@ export function StockMovSheet({ id }: { id?: string }) {
           {formatDate(mov.fecha)}
           {mov.nota ? ` · ${mov.nota}` : ''}
         </p>
-        {plataVigente ? (
+        {deuda && !deuda.borrado && deuda.estado === 'pendiente' ? (
+          <div className="sugerencia">
+            <span>
+              Quedó pendiente de pago: {formatMoney(deuda.importe, cuentas.find((c) => c.id === deuda.cuentaId)?.moneda)}
+              {deuda.concepto ? ` a ${deuda.concepto}` : ''}.
+            </span>
+            <button type="button" className="btn chip" onClick={() => replace('pagar', deuda.id)}>
+              Pagar
+            </button>
+          </div>
+        ) : plataVigente ? (
           <div className="sugerencia">
             <span>
               Se anotó {plataVigente.clase === 'gasto' ? 'un gasto' : 'un ingreso'} de {formatMoney(plataVigente.importe, cuenta?.moneda)}
@@ -437,7 +520,9 @@ export function StockMovSheet({ id }: { id?: string }) {
           (mov.tipo === 'compra' || mov.tipo === 'venta') && <p className="hint">No se anotó plata con este movimiento.</p>
         )}
         <p className="hint">
-          {plataVigente
+          {deuda && !deuda.borrado && deuda.estado === 'pendiente'
+            ? 'Para corregirlo, borralo y cargalo de nuevo. Borrar quita también lo pendiente de pago, y podés deshacerlo.'
+            : plataVigente
             ? `Para corregirlo, borralo y cargalo de nuevo. Borrar quita también ${plataVigente.clase === 'gasto' ? 'el gasto' : 'el ingreso'}, y podés deshacerlo.`
             : 'Para corregirlo, borralo y cargalo de nuevo. Podés deshacerlo.'}
         </p>

@@ -7,7 +7,7 @@ import type { BaseFinanzas } from '../db/base';
 import type { Registro, Vencimiento } from '../db/tipos';
 
 /** Tablas que entran en el respaldo. «config» no: el perfil activo y la última cuenta son de cada dispositivo. */
-export const TABLAS = ['perfiles', 'cuentas', 'categorias', 'movimientos', 'programados', 'vencimientos', 'productos', 'stock'] as const;
+export const TABLAS = ['perfiles', 'cuentas', 'categorias', 'movimientos', 'programados', 'vencimientos', 'productos', 'stock', 'porPagar'] as const;
 export type Tabla = (typeof TABLAS)[number];
 
 /** Si en este dispositivo no hay perfil activo (por ejemplo, recién se restauró un respaldo), se elige el primero. */

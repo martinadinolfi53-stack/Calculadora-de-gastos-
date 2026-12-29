@@ -28,6 +28,25 @@ export function stockActual(movimientos: MovimientoStock[], productoId?: string)
     .reduce((total, m) => total + m.cantidad, 0);
 }
 
+export type ComprasDelMes = {
+  /** Cuántas veces se compró (cuántos pedidos). */
+  veces: number;
+  /** Milésimas que entraron por compras, en la unidad del producto. */
+  cantidad: number;
+};
+
+/** Las compras de un producto en un mes AAAA-MM, sin contar lo borrado. Para ver «cuántas veces pedí pan este mes». */
+export function comprasDelMes(movimientos: MovimientoStock[], productoId: string, mes: string): ComprasDelMes {
+  let veces = 0;
+  let cantidad = 0;
+  for (const m of movimientos) {
+    if (m.borrado !== null || m.productoId !== productoId || m.tipo !== 'compra' || m.fecha.slice(0, 7) !== mes) continue;
+    veces++;
+    cantidad += m.cantidad;
+  }
+  return { veces, cantidad };
+}
+
 /** «Queda poco»: tiene un mínimo y el stock llegó a él o está por debajo. */
 export function quedaPoco(producto: Producto, stock: number): boolean {
   return producto.minimo !== null && stock <= producto.minimo;
@@ -141,6 +160,8 @@ export type PlataStock = {
   /** Si se carga desde «Nuevo gasto»: el concepto y la descripción que escribió. Sin él, «Compra de Harina (10 kg)». */
   concepto?: string;
   descripcion?: string;
+  /** Solo en compras: la mercadería entra ya, pero la plata se paga después (queda en «Pendientes de pago»). */
+  pendiente?: boolean;
 };
 
 export type DatosStock = {
@@ -195,7 +216,9 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
   const dia = fecha(datos.fecha);
   const id = crypto.randomUUID();
 
-  await db.transaction('rw', [db.perfiles, db.cuentas, db.categorias, db.movimientos, db.config, db.productos, db.stock], async () => {
+  if (datos.plata?.pendiente && datos.tipo !== 'compra') throw new ErrorDeDatos('Solo una compra puede quedar pendiente de pago.');
+
+  await db.transaction('rw', [db.perfiles, db.cuentas, db.categorias, db.movimientos, db.config, db.productos, db.stock, db.porPagar], async () => {
     const producto = await productoVigente(db, productoId);
     if (producto.archivado) throw new ErrorDeDatos(`«${producto.nombre}» está archivado. Desarchivalo para cargarle movimientos.`);
     await perfilVigente(db, producto.perfilId);
@@ -217,10 +240,17 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
     }
 
     let movimientoId: string | null = null;
+    let porPagarId: string | null = null;
     if (datos.plata) {
       const clase = datos.tipo === 'compra' ? 'gasto' : 'ingreso';
+      const pendiente = Boolean(datos.plata.pendiente);
+      // Pendiente: el concepto es el proveedor (la nota), así se juntan las compras para pagarle todo junto.
       const concepto =
-        datos.plata.concepto?.trim() || `${datos.tipo === 'compra' ? 'Compra' : 'Venta'} de ${producto.nombre} (${comoSeEscribio})`;
+        datos.plata.concepto?.trim() ||
+        (pendiente
+          ? nota || `Compra de ${producto.nombre}`
+          : `${datos.tipo === 'compra' ? 'Compra' : 'Venta'} de ${producto.nombre} (${comoSeEscribio})`);
+      const descripcion = datos.plata.descripcion?.trim() || (pendiente ? `${producto.nombre} (${comoSeEscribio})` : datos.plata.descripcion);
       const validos = await validarMovimiento(db, producto.perfilId, {
         clase,
         cuentaId: datos.plata.cuentaId,
@@ -228,11 +258,26 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
         fecha: dia,
         concepto,
         categoriaId: datos.plata.categoriaId,
-        descripcion: datos.plata.descripcion,
+        descripcion,
         observaciones: nota,
       });
-      movimientoId = crypto.randomUUID();
-      await db.movimientos.add({ ...nuevoRegistro(), id: movimientoId, perfilId: producto.perfilId, ...validos, stockId: id });
+      if (pendiente) {
+        // Pendiente de pago: queda anotado lo que se debe, sin tocar ningún saldo.
+        porPagarId = crypto.randomUUID();
+        const { clase: _clase, ...resto } = validos;
+        await db.porPagar.add({
+          ...nuevoRegistro(),
+          id: porPagarId,
+          perfilId: producto.perfilId,
+          ...resto,
+          stockId: id,
+          estado: 'pendiente',
+          movimientoId: null,
+        });
+      } else {
+        movimientoId = crypto.randomUUID();
+        await db.movimientos.add({ ...nuevoRegistro(), id: movimientoId, perfilId: producto.perfilId, ...validos, stockId: id });
+      }
       await db.config.put({ clave: claveUltimaCuenta(producto.perfilId), valor: validos.cuentaId });
     }
 
@@ -246,6 +291,7 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
       fecha: dia,
       nota,
       movimientoId,
+      porPagarId,
     });
   });
   return id;
@@ -253,7 +299,7 @@ export async function registrarStock(productoId: string, datos: DatosStock, db: 
 
 /**
  * Borrado lógico, con Deshacer. Si se anotó plata en el mismo paso, ese gasto o ingreso
- * también se borra: si no, quedaría una compra cobrada sin mercadería.
+ * (o lo que quedó pendiente de pago) también se borra: si no, quedaría una compra cobrada sin mercadería.
  * No se deja borrar una entrada si el stock quedaría negativo (ya se vendió).
  */
 export async function borrarStock(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
@@ -266,7 +312,7 @@ export async function deshacerBorrarStock(id: string, db: BaseFinanzas = dbPorDe
 
 async function cambiarBorrado(id: string, borrar: boolean, db: BaseFinanzas) {
   const ahora = new Date().toISOString();
-  await db.transaction('rw', db.productos, db.stock, db.movimientos, async () => {
+  await db.transaction('rw', [db.productos, db.stock, db.movimientos, db.porPagar], async () => {
     const mov = await db.stock.get(id);
     if (!mov || (mov.borrado !== null) === borrar) return; // Ya estaba así: tocar dos veces no hace nada.
     const producto = await db.productos.get(mov.productoId);
@@ -286,6 +332,13 @@ async function cambiarBorrado(id: string, borrar: boolean, db: BaseFinanzas) {
       if (plata && (borrar ? plata.borrado === null : mov.plataBorradaJunto && plata.borrado !== null)) {
         await db.movimientos.update(plata.id, { borrado: borrar ? ahora : null, modificado: ahora });
         plataBorradaJunto = borrar;
+      }
+    }
+    // Lo que se debía por esta compra se borra (y se recupera) junto con ella: no queda una deuda sin mercadería.
+    if (mov.porPagarId) {
+      const deuda = await db.porPagar.get(mov.porPagarId);
+      if (deuda && (deuda.borrado === null) === borrar) {
+        await db.porPagar.update(deuda.id, { borrado: borrar ? ahora : null, modificado: ahora });
       }
     }
     await db.stock.update(id, { borrado: borrar ? ahora : null, plataBorradaJunto, modificado: ahora });

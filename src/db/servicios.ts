@@ -365,11 +365,11 @@ export async function editarMovimiento(id: string, datos: DatosMovimiento, db: B
 
 /**
  * Borrado lógico: el movimiento deja de contar pero se conserva, y se puede deshacer.
- * Si era el pago de un gasto fijo, ese vencimiento vuelve a quedar pendiente.
+ * Si era el pago de un gasto fijo, ese vencimiento vuelve a quedar pendiente (y lo mismo con un «Pendiente de pago»).
  */
 export async function borrarMovimiento(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
   const ahora = new Date().toISOString();
-  await db.transaction('rw', db.movimientos, db.vencimientos, async () => {
+  await db.transaction('rw', [db.movimientos, db.vencimientos, db.porPagar, db.stock], async () => {
     const actual = await db.movimientos.get(id);
     if (!actual || actual.borrado) return; // Ya estaba borrado: tocar dos veces no hace nada.
     await db.movimientos.update(id, { borrado: ahora, modificado: ahora });
@@ -379,14 +379,33 @@ export async function borrarMovimiento(id: string, db: BaseFinanzas = dbPorDefec
         await db.vencimientos.update(venc.id, { estado: 'pendiente', movimientoId: null, modificado: ahora });
       }
     }
+    // Si era el pago de un pendiente, la deuda vuelve a «Pendientes de pago».
+    if (actual.porPagarId) {
+      const deuda = await db.porPagar.get(actual.porPagarId);
+      if (deuda && deuda.movimientoId === id) {
+        await db.porPagar.update(deuda.id, { estado: 'pendiente', movimientoId: null, modificado: ahora });
+        if (deuda.stockId) await db.stock.update(deuda.stockId, { movimientoId: null, modificado: ahora });
+      }
+    }
   });
 }
 
 export async function deshacerBorrado(id: string, db: BaseFinanzas = dbPorDefecto): Promise<void> {
   const ahora = new Date().toISOString();
-  await db.transaction('rw', db.movimientos, db.vencimientos, async () => {
+  await db.transaction('rw', [db.movimientos, db.vencimientos, db.porPagar, db.stock], async () => {
     const actual = await db.movimientos.get(id);
     if (!actual || !actual.borrado) return;
+    if (actual.porPagarId) {
+      const deuda = await db.porPagar.get(actual.porPagarId);
+      // Igual que con los fijos: si mientras tanto se pagó de otra forma, recuperarlo lo contaría dos veces.
+      if (deuda && (deuda.estado !== 'pendiente' || deuda.borrado)) {
+        throw new ErrorDeDatos('No se puede deshacer: ese pendiente ya figura pagado o se borró.');
+      }
+      if (deuda) {
+        await db.porPagar.update(deuda.id, { estado: 'pagado', movimientoId: id, modificado: ahora });
+        if (deuda.stockId) await db.stock.update(deuda.stockId, { movimientoId: id, modificado: ahora });
+      }
+    }
     if (actual.vencimientoId) {
       const venc = await db.vencimientos.get(actual.vencimientoId);
       // Si mientras tanto ese vencimiento se pagó con otro movimiento, recuperarlo lo contaría dos veces.
