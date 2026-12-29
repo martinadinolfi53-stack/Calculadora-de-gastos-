@@ -37,7 +37,7 @@ export function Fijos() {
   return (
     <>
       <TopBar
-        title="Fijos"
+        title="Gastos e ingresos fijos"
         actions={
           <button
             type="button"
