@@ -3,7 +3,7 @@
 
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from './base';
-import type { Categoria, Cuenta, Movimiento, MovimientoStock, Perfil, Producto, Programado, Vencimiento } from './tipos';
+import type { Categoria, Cuenta, Movimiento, MovimientoStock, Perfil, PorPagar, Producto, Programado, Vencimiento } from './tipos';
 
 const vigente = (r: { borrado: string | null }) => r.borrado === null;
 const porNombre = (a: { nombre: string }, b: { nombre: string }) => a.nombre.localeCompare(b.nombre, 'es');
@@ -147,6 +147,18 @@ export function useMovimientoStock(id: string | undefined): MovimientoStock | nu
   return useLiveQuery(async () => (id ? ((await db.stock.get(id)) ?? null) : null), [id]);
 }
 
+/** Todo lo anotado «Pendiente de pago» del perfil (pendiente y pagado), sin lo borrado. */
+export function usePorPagar(perfilId: string | undefined): PorPagar[] | undefined {
+  return useLiveQuery(
+    async () => (perfilId ? (await db.porPagar.where('perfilId').equals(perfilId).toArray()).filter(vigente) : []),
+    [perfilId],
+  );
+}
+
+export function useUnPorPagar(id: string | undefined): PorPagar | null | undefined {
+  return useLiveQuery(async () => (id ? ((await db.porPagar.get(id)) ?? null) : null), [id]);
+}
+
 export type DatosPerfil = {
   perfil: Perfil | null;
   cuentas: Cuenta[];
@@ -154,6 +166,7 @@ export type DatosPerfil = {
   movimientos: Movimiento[];
   programados: Programado[];
   vencimientos: Vencimiento[];
+  porPagar: PorPagar[];
 };
 
 /** Todo lo del perfil activo junto. undefined mientras carga. */
@@ -164,15 +177,17 @@ export function useDatosPerfilActivo(): DatosPerfil | undefined {
   const movimientos = useMovimientos(perfil?.id);
   const programados = useProgramados(perfil?.id);
   const vencimientos = useVencimientos(perfil?.id);
+  const porPagar = usePorPagar(perfil?.id);
   if (
     perfil === undefined ||
     cuentas === undefined ||
     categorias === undefined ||
     movimientos === undefined ||
     programados === undefined ||
-    vencimientos === undefined
+    vencimientos === undefined ||
+    porPagar === undefined
   ) {
     return undefined;
   }
-  return { perfil, cuentas, categorias, movimientos, programados, vencimientos };
+  return { perfil, cuentas, categorias, movimientos, programados, vencimientos, porPagar };
 }

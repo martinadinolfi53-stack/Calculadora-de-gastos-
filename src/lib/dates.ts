@@ -76,3 +76,12 @@ export function addDays(fecha: string, n: number): string {
 export function daysInMonth(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/** «diciembre» para un mes de este año, «diciembre de 2025» para otro año. */
+export function nombreDelMes(mes: string, hoy: string = todayISO()): string {
+  const [y, m] = mes.split('-').map(Number);
+  const nombre = MESES[m - 1];
+  return String(y) === hoy.slice(0, 4) ? nombre : `${nombre} de ${y}`;
+}

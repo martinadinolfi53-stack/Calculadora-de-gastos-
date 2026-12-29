@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import type { EntityTable } from 'dexie';
-import type { Categoria, Config, Cuenta, Movimiento, MovimientoStock, Perfil, Producto, Programado, Vencimiento } from './tipos';
+import type { Categoria, Config, Cuenta, Movimiento, MovimientoStock, Perfil, PorPagar, Producto, Programado, Vencimiento } from './tipos';
 
 /**
  * Base de datos local (IndexedDB) a través de Dexie.
@@ -17,6 +17,7 @@ export class BaseFinanzas extends Dexie {
   vencimientos!: EntityTable<Vencimiento, 'id'>;
   productos!: EntityTable<Producto, 'id'>;
   stock!: EntityTable<MovimientoStock, 'id'>;
+  porPagar!: EntityTable<PorPagar, 'id'>;
 
   constructor(nombre = 'calculadora-de-gastos') {
     super(nombre);
@@ -37,6 +38,10 @@ export class BaseFinanzas extends Dexie {
     this.version(3).stores({
       productos: 'id, perfilId',
       stock: 'id, perfilId, productoId',
+    });
+    // Pendientes de pago: gastos hechos que se pagan después. Solo suma una tabla.
+    this.version(4).stores({
+      porPagar: 'id, perfilId',
     });
   }
 }

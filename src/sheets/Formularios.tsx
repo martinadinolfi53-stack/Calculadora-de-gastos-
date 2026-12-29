@@ -63,6 +63,7 @@ import { formatMoney, parseAmount } from '../lib/money';
 import { addDays, formatDate, todayISO } from '../lib/dates';
 import { CompraCantidad, leerCantidad } from '../components/cantidad';
 import { borrarStock, registrarStock } from '../db/stock';
+import { anotarPorPagar, borrarPorPagar } from '../db/porPagar';
 import type { Producto } from '../db/tipos';
 
 type FormSheetProps = {
@@ -303,6 +304,9 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
   const [enPresentacion, setEnPresentacion] = useState(true);
   const producto = productos.find((p) => p.id === productoId) ?? productos[0];
   const conStock = esStock && producto !== undefined;
+  // Pendiente de pago: el gasto ya se hizo (o la mercadería ya llegó), pero la plata sale después.
+  const ofrecerPendiente = esGasto && !movimiento;
+  const [pendiente, setPendiente] = useState(false);
 
   const marcarStock = (marcado: boolean) => {
     setEsStock(marcado);
@@ -335,10 +339,18 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
         enPresentacion: Boolean(producto.presentacion) && enPresentacion,
         fecha: d.fecha,
         nota: d.observaciones,
-        plata: { importe: d.importe, cuentaId: d.cuentaId, categoriaId: d.categoriaId, concepto: d.concepto, descripcion: d.descripcion },
+        plata: { importe: d.importe, cuentaId: d.cuentaId, categoriaId: d.categoriaId, concepto: d.concepto, descripcion: d.descripcion, pendiente },
       });
       closeSaved();
-      show(`Gasto guardado y ${producto.nombre} entró al stock`, () => borrarStock(stockId));
+      show(
+        pendiente ? `${producto.nombre} entró al stock · queda pendiente de pago` : `Gasto guardado y ${producto.nombre} entró al stock`,
+        () => borrarStock(stockId),
+      );
+    } else if (pendiente) {
+      const { clase: _clase, ...d } = datos();
+      const nuevo = await anotarPorPagar(perfilId, d);
+      closeSaved();
+      show('Anotado en Pendientes de pago', () => borrarPorPagar(nuevo));
     } else {
       const nuevo = await registrarMovimiento(perfilId, datos());
       closeSaved();
@@ -356,6 +368,9 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
 
   return (
     <FormSheet title={`${movimiento ? 'Editar' : 'Nuevo'} ${tipo}`} onSave={onSave} onDelete={onDelete}>
+      {movimiento?.porPagarId && (
+        <Notice>Es el pago de algo que estaba pendiente. Si lo borrás, vuelve a Pendientes de pago.</Notice>
+      )}
       {movimiento?.stockId && (
         <Notice>
           Se anotó junto con {esGasto ? 'una compra' : 'una venta'} de stock. Si lo borrás acá, el stock no cambia: para deshacer las dos
@@ -383,7 +398,21 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
           placeholder={esGasto ? 'Por ejemplo: Ta-Ta, UTE, farmacia' : 'Por ejemplo: sueldo, venta'}
         />
       </Field>
-      <Field label={esGasto ? 'Cuenta' : 'Cuenta que recibe'}>
+      {ofrecerPendiente && (
+        <label className="check">
+          <input type="checkbox" checked={pendiente} onChange={(e) => setPendiente(e.target.checked)} />
+          <span>
+            Pendiente de pago
+            <br />
+            <span className="row-sub">
+              {pendiente
+                ? 'No se descuenta de ninguna cuenta: queda en Pendientes de pago hasta que toques «Pagar».'
+                : 'Marcalo si lo vas a pagar más adelante, por ejemplo a fin de mes.'}
+            </span>
+          </span>
+        </label>
+      )}
+      <Field label={pendiente ? 'Cuenta con la que pensás pagarlo' : esGasto ? 'Cuenta' : 'Cuenta que recibe'}>
         <select className="input" value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
           {cuentas.map((c) => (
             <option key={c.id} value={c.id}>
@@ -417,7 +446,11 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
             <span>
               Es compra de mercadería para el stock
               <br />
-              <span className="row-sub">Al guardar, se anota el gasto y la mercadería entra al stock, todo junto.</span>
+              <span className="row-sub">
+                {pendiente
+                  ? 'Al guardar, la mercadería entra al stock y la plata queda pendiente de pago.'
+                  : 'Al guardar, se anota el gasto y la mercadería entra al stock, todo junto.'}
+              </span>
             </span>
           </label>
           {conStock && (
@@ -436,7 +469,7 @@ function MovimientoCampos({ tipo, perfilId, movimiento, cuentas, categorias, cue
           )}
         </>
       )}
-      <Field label="Fecha">
+      <Field label={pendiente ? 'Fecha (cuándo lo recibiste)' : 'Fecha'}>
         <input className="input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} required />
       </Field>
       <details className="more" open={Boolean(movimiento?.descripcion || movimiento?.observaciones) || undefined}>

@@ -69,6 +69,32 @@ export type Movimiento = Registro & {
   vencimientoId?: string | null;
   /** Si se anotó junto con una compra o venta de stock: cuál. */
   stockId?: string | null;
+  /** Si es el pago de algo que se había anotado «Pendiente de pago»: cuál. */
+  porPagarId?: string | null;
+};
+
+/**
+ * Un gasto que ya se hizo pero todavía no se pagó (por ejemplo, pan que el proveedor cobra a fin de mes).
+ * Mientras está pendiente no toca ningún saldo: recién al pagarlo se crea el movimiento.
+ */
+export type PorPagar = Registro & {
+  perfilId: string;
+  /** Centésimos que se deben. Al pagar se puede pagar otro importe: lo pagado está en el movimiento. */
+  importe: number;
+  /** AAAA-MM-DD: cuándo se hizo el gasto (se recibió la mercadería), no cuándo se paga. */
+  fecha: string;
+  /** Proveedor o concepto: los pendientes del mismo se agrupan para pagarlos juntos. */
+  concepto: string;
+  /** Cuenta con la que se piensa pagar: se propone al pagar y define la moneda. */
+  cuentaId: string;
+  categoriaId: string | null;
+  descripcion: string;
+  observaciones: string;
+  /** Si entró mercadería al stock en el mismo paso: cuál. */
+  stockId: string | null;
+  estado: 'pendiente' | 'pagado';
+  /** El gasto con que se pagó; null mientras está pendiente. */
+  movimientoId: string | null;
 };
 
 /** Gasto fijo (sentido gasto) o ingreso recurrente (sentido ingreso). Nunca mueve saldos por sí solo. */
@@ -140,6 +166,8 @@ export type MovimientoStock = Registro & {
   movimientoId: string | null;
   /** Si al borrarlo se borró también su gasto o ingreso: Deshacer recupera solo ese caso. */
   plataBorradaJunto?: boolean;
+  /** Si la compra quedó «Pendiente de pago»: lo que se debe por ella. */
+  porPagarId?: string | null;
 };
 
 export type Config = { clave: string; valor: string };

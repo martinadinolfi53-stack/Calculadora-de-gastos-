@@ -1,7 +1,7 @@
 // Cálculos de dinero: funciones puras, sin base de datos ni pantalla, para poder probarlas.
 // La fuente de verdad son los movimientos: los saldos se calculan, nunca se guardan.
 
-import type { Cuenta, Movimiento, Programado, Vencimiento } from '../db/tipos';
+import type { Cuenta, Movimiento, PorPagar, Programado, Vencimiento } from '../db/tipos';
 import { siguienteDespues } from './recurrencias';
 import type { Currency } from './money';
 import { monthOf } from './dates';
@@ -192,11 +192,15 @@ export type Proyeccion = {
   saldoProyectado: number;
 };
 
-/** Proyección por moneda (la de la cuenta habitual de cada fijo), sin convertir entre monedas. */
+/**
+ * Proyección por moneda (la de la cuenta habitual de cada fijo), sin convertir entre monedas.
+ * `porPagar`: lo anotado «Pendiente de pago» que falta pagar (de cualquier fecha): también se resta.
+ */
 export function proyeccionPorMoneda(
   resumen: Map<Currency, Resumen>,
   pendientes: Pendiente[],
   monedaDeCuenta: (cuentaId: string) => Currency | undefined,
+  porPagar: Pick<PorPagar, 'importe' | 'cuentaId' | 'estado' | 'borrado'>[] = [],
 ): Map<Currency, Proyeccion> {
   const proy = new Map<Currency, Proyeccion>();
   for (const [moneda, r] of resumen) {
@@ -213,6 +217,14 @@ export function proyeccionPorMoneda(
       actual.ingresosPendientes += p.importe;
       actual.saldoProyectado += p.importe;
     }
+  }
+  for (const d of porPagar) {
+    if (d.borrado !== null || d.estado !== 'pendiente') continue;
+    const moneda = monedaDeCuenta(d.cuentaId);
+    const actual = moneda && proy.get(moneda);
+    if (!actual) continue;
+    actual.gastosPendientes += d.importe;
+    actual.saldoProyectado -= d.importe;
   }
   return proy;
 }

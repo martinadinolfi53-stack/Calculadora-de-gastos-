@@ -1,13 +1,14 @@
-import { ArrowDownToLine, ArrowUpFromLine, Boxes, ChefHat, ChevronRight, ClipboardCheck, Pencil, Plus, SearchX, TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDownToLine, ArrowUpFromLine, Boxes, ChefHat, ChevronLeft, ChevronRight, ClipboardCheck, Pencil, Plus, SearchX, TriangleAlert } from 'lucide-react';
 import { useSheets } from '../components/sheets';
-import { EmptyState, Section, TopBar } from '../components/ui';
+import { EmptyState, Section, Segmented, TopBar } from '../components/ui';
 import { porId } from '../components/movimientos';
-import { useCuentas, useMovimientos, usePerfilActivo, useProducto, useProductos, useStock } from '../db/consultas';
-import { quedaPoco, stockActual } from '../db/stock';
+import { useCuentas, useMovimientos, usePerfilActivo, usePorPagar, useProducto, useProductos, useStock } from '../db/consultas';
+import { comprasDelMes, quedaPoco, stockActual } from '../db/stock';
 import type { MovimientoStock, Producto } from '../db/tipos';
 import { formatCantidad } from '../lib/cantidades';
 import { describirPresentacion } from '../components/cantidad';
-import { formatDate } from '../lib/dates';
+import { addMonths, formatDate, monthOf, nombreDelMes, todayISO } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 
 /** Lista de productos del perfil activo con cuánto queda de cada uno. Solo en perfiles de negocio. */
@@ -122,8 +123,12 @@ export function DetalleProducto({ id }: { id: string }) {
   const movimientos = useStock(producto?.perfilId);
   const plata = useMovimientos(producto?.perfilId);
   const cuentas = useCuentas(producto?.perfilId);
+  const deudas = usePorPagar(producto?.perfilId);
+  const hoy = todayISO();
+  const [mes, setMes] = useState(monthOf(hoy));
+  const [ver, setVer] = useState<'todo' | 'compras'>('todo');
 
-  if (producto === undefined || movimientos === undefined || plata === undefined || cuentas === undefined) return null;
+  if (producto === undefined || movimientos === undefined || plata === undefined || cuentas === undefined || deudas === undefined) return null;
   if (!producto || producto.borrado) {
     return (
       <>
@@ -145,12 +150,31 @@ export function DetalleProducto({ id }: { id: string }) {
   const stock = stockActual(movimientos, id);
   const poco = quedaPoco(producto, stock);
   const movs = porId(plata);
-  const monedaDe = (m: MovimientoStock) => {
+  const porPagar = porId(deudas);
+  /** La plata de un movimiento de stock: el gasto pagado o, si quedó pendiente, lo que se debe. */
+  const plataDe = (m: MovimientoStock) => {
     const mov = m.movimientoId ? movs.get(m.movimientoId) : undefined;
-    return mov ? cuentas.find((c) => c.id === mov.cuentaId)?.moneda : undefined;
+    if (mov) return { importe: mov.importe, cuentaId: mov.cuentaId, pendiente: false };
+    const deuda = m.porPagarId ? porPagar.get(m.porPagarId) : undefined;
+    if (deuda && deuda.estado === 'pendiente') return { importe: deuda.importe, cuentaId: deuda.cuentaId, pendiente: true };
+    return undefined;
   };
+  const monedaDe = (cuentaId: string) => cuentas.find((c) => c.id === cuentaId)?.moneda;
+  const delMes = comprasDelMes(movimientos, id, mes);
+  // Lo gastado en el mes, pagado y pendiente, por moneda de la cuenta (normalmente una sola).
+  const comprasMes = movimientos.filter((m) => m.productoId === id && m.tipo === 'compra' && monthOf(m.fecha) === mes);
+  let pagadoMes = 0;
+  let pendienteMes = 0;
+  let monedaMes: ReturnType<typeof monedaDe>;
+  for (const m of comprasMes) {
+    const p = plataDe(m);
+    if (!p) continue;
+    monedaMes ??= monedaDe(p.cuentaId);
+    if (p.pendiente) pendienteMes += p.importe;
+    else pagadoMes += p.importe;
+  }
   const historial = movimientos
-    .filter((m) => m.productoId === id)
+    .filter((m) => m.productoId === id && (ver === 'todo' || m.tipo === 'compra'))
     .sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? 1 : -1) : a.creado < b.creado ? 1 : -1));
 
   return (
@@ -213,13 +237,63 @@ export function DetalleProducto({ id }: { id: string }) {
         </div>
       )}
 
+      <Section
+        title={`Compras de ${nombreDelMes(mes, hoy)}`}
+        action={
+          <span className="mes-nav">
+            <button type="button" className="btn icon-btn glass-thin" onClick={() => setMes(addMonths(mes, -1))} aria-label="Mes anterior">
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              type="button"
+              className="btn icon-btn glass-thin"
+              onClick={() => setMes(addMonths(mes, 1))}
+              disabled={mes >= monthOf(hoy)}
+              aria-label="Mes siguiente"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </span>
+        }
+      >
+        <div className="kpis">
+          <div className="kpi glass">
+            <span className="kpi-label">Pedidos</span>
+            <span className="kpi-value num">{delMes.veces === 1 ? '1 vez' : `${delMes.veces} veces`}</span>
+            <span className="kpi-note">{delMes.veces > 0 ? `Entraron ${formatCantidad(delMes.cantidad, producto.unidad)}` : 'Sin compras este mes'}</span>
+          </div>
+          <div className="kpi glass">
+            <span className="kpi-label">Gastado</span>
+            <span className="kpi-value num">{formatMoney(pagadoMes + pendienteMes, monedaMes)}</span>
+            <span className="kpi-note">
+              {pendienteMes > 0 ? <span className="overdue">Falta pagar {formatMoney(pendienteMes, monedaMes)}</span> : pagadoMes > 0 ? 'Todo pago' : 'Pagado y pendiente'}
+            </span>
+          </div>
+        </div>
+      </Section>
+
       <Section title="Historial">
+        <Segmented
+          label="Qué mostrar"
+          value={ver}
+          onChange={setVer}
+          options={[
+            { value: 'todo', label: 'Todo' },
+            { value: 'compras', label: 'Solo compras' },
+          ]}
+        />
+        <div style={{ height: 8 }} />
         {historial.length > 0 ? (
           <div className="list glass">
             {historial.map((m) => {
               const { titulo, icono: Icon } = TIPOS[m.tipo];
-              const mov = m.movimientoId ? movs.get(m.movimientoId) : undefined;
-              const detalle = [formatDate(m.fecha), mov ? `${m.tipo === 'compra' ? '−' : '+'}${formatMoney(mov.importe, monedaDe(m))}` : null, m.nota || null]
+              const p = plataDe(m);
+              const detalle = [
+                formatDate(m.fecha),
+                p ? `${m.tipo === 'compra' ? '−' : '+'}${formatMoney(p.importe, monedaDe(p.cuentaId))}` : null,
+                m.tipo === 'compra' && p ? (p.pendiente ? 'Pendiente de pago' : 'Pago') : null,
+                m.nota || null,
+              ]
                 .filter(Boolean)
                 .join(' · ');
               const cantidad = `${m.cantidad > 0 ? '+' : '−'}${formatCantidad(Math.abs(m.cantidad), producto.unidad)}`;

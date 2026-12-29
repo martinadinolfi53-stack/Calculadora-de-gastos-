@@ -31,7 +31,8 @@ export function Inicio() {
   const cuentas = porId(datos?.cuentas);
   const programados = porId(datos?.programados);
   const pendientes = datos ? pendientesHasta(datos.programados, datos.vencimientos, `${monthOf(hoy)}-31`) : [];
-  const proyeccion = proyeccionPorMoneda(resumen, pendientes, (id) => cuentas.get(id)?.moneda).get(moneda);
+  const proyeccion = proyeccionPorMoneda(resumen, pendientes, (id) => cuentas.get(id)?.moneda, datos?.porPagar).get(moneda);
+  const hayPorPagar = Boolean(datos?.porPagar.some((d) => d.estado === 'pendiente'));
   // Las archivadas siguen contando en el saldo, pero no alcanzan para cargar nada nuevo.
   const sinCuentas = Boolean(datos && !datos.cuentas.some((c) => !c.archivada));
   const hayFijos = Boolean(datos && datos.programados.length > 0);
@@ -73,17 +74,21 @@ export function Inicio() {
           <span className="kpi-value num">≈ {valor(proyeccion?.saldoProyectado)}</span>
           <span className="kpi-note">A fin de mes, si pagás y cobrás lo pendiente</span>
         </div>
-        <div className="kpi glass">
-          <span className="kpi-label">Pendientes del mes</span>
+        <a className="kpi glass kpi-link" href="#/pendientes">
+          <span className="kpi-label">Pendientes de pago</span>
           <span className="kpi-value num">{valor(proyeccion?.gastosPendientes)}</span>
           <span className="kpi-note">
             {proyeccion && proyeccion.ingresosPendientes > 0
               ? `Por cobrar: ${formatMoney(proyeccion.ingresosPendientes, moneda)}`
-              : hayFijos
-                ? 'Gastos fijos sin pagar'
-                : 'Agregá tus gastos fijos'}
+              : hayPorPagar
+                ? hayFijos
+                  ? 'Compras, gastos y fijos sin pagar · Ver'
+                  : 'Compras y gastos sin pagar · Ver'
+                : hayFijos
+                  ? 'Gastos fijos sin pagar · Ver'
+                  : 'Lo que falta pagar · Ver'}
           </span>
-        </div>
+        </a>
       </div>
 
       <div className="quick-actions section">
@@ -157,7 +162,7 @@ export function Inicio() {
         ) : (
           <EmptyState
             icon={CalendarClock}
-            title="Nada por pagar"
+            title="Sin vencimientos"
             text="Agregá tus gastos fijos, como UTE, OSE o el alquiler, y acá vas a ver cuándo vence cada uno."
             action={
               <button type="button" className="btn" onClick={() => open('fijo-gasto')}>

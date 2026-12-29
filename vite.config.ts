@@ -37,6 +37,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: 'index.html',
+        // Qué hacer al tocar una notificación de stock bajo (public/avisos-sw.js).
+        importScripts: ['avisos-sw.js'],
       },
     }),
   ],
