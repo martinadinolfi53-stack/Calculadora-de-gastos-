@@ -17,7 +17,7 @@ export function Stock() {
   const perfil = usePerfilActivo();
   const productos = useProductos(perfil?.id);
   const movimientos = useStock(perfil?.id);
-  if (perfil === undefined || productos === undefined || movimientos === undefined) return <TopBar title="Stock" back="/mas" />;
+  if (perfil === undefined || productos === undefined || movimientos === undefined) return <TopBar title="Stock" />;
 
   if (!perfil || perfil.tipo !== 'negocio') {
     return (
@@ -72,7 +72,6 @@ export function Stock() {
     <>
       <TopBar
         title="Stock"
-        back="/mas"
         actions={
           <button type="button" className="btn icon-btn glass-thin" onClick={() => open('producto')} aria-label="Nuevo producto">
             <Plus size={20} />

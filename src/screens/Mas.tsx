@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Boxes, ChartColumn, ChevronRight, DatabaseBackup, HandCoins, Layers, Palette, Plus, Tags, Users } from 'lucide-react';
+import { ChartColumn, ChevronRight, DatabaseBackup, HandCoins, Layers, Palette, Plus, Tags, Users } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, RowLink, Section, Segmented, TopBar } from '../components/ui';
 import { applyThemePref, getThemePref } from '../lib/theme';
@@ -10,14 +10,12 @@ import type { Categoria, Perfil } from '../db/tipos';
 import { useCopiaDrive } from '../respaldo/automatico';
 
 export function Mas() {
-  const perfil = usePerfilActivo();
   const copia = useCopiaDrive();
   return (
     <>
       <TopBar title="Más" />
       <nav className="list glass" aria-label="Más opciones">
         <RowLink icon={HandCoins} title="Pendientes de pago" to="/pendientes" />
-        {perfil?.tipo === 'negocio' && <RowLink icon={Boxes} title="Stock" subtitle={perfil.nombre} to="/mas/stock" />}
         <RowLink icon={ChartColumn} title="Estadísticas" to="/mas/estadisticas" />
         <RowLink icon={Layers} title="Resumen consolidado" to="/mas/consolidado" />
         <RowLink icon={Users} title="Perfiles" to="/mas/perfiles" />
