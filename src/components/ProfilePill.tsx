@@ -1,13 +1,11 @@
-import { User } from 'lucide-react';
 import { useSheets } from './sheets';
 import { usePerfilActivo } from '../db/consultas';
-import { iconoDePerfil } from './perfil-visual';
+import { PerfilAvatar } from './PerfilAvatar';
 
 /** Muestra el perfil activo, con su color e ícono, y abre el selector. */
 export function ProfilePill() {
   const { open } = useSheets();
   const perfil = usePerfilActivo();
-  const Icon = perfil ? iconoDePerfil(perfil.icono) : User;
   const nombre = perfil === undefined ? '…' : (perfil?.nombre ?? 'Sin perfil');
   return (
     <button
@@ -16,9 +14,7 @@ export function ProfilePill() {
       onClick={() => open('selector-perfil')}
       aria-label={`Perfil activo: ${perfil ? perfil.nombre : 'ninguno'}. Cambiar de perfil`}
     >
-      <span className="profile-dot" aria-hidden="true">
-        <Icon size={16} />
-      </span>
+      <PerfilAvatar perfil={perfil} />
       <span>{nombre}</span>
     </button>
   );

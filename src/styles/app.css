@@ -1161,3 +1161,30 @@ details.more summary::-webkit-details-marker {
     grid-template-columns: repeat(4, 1fr);
   }
 }
+
+/* Foto propia del perfil, dentro del círculo. */
+.profile-dot {
+  overflow: hidden;
+}
+
+.profile-foto {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.foto-perfil {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Foto de la cuenta de Google en «Respaldo y datos». */
+.cuenta-foto {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-pill);
+  object-fit: cover;
+}

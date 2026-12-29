@@ -63,12 +63,25 @@ const CATEGORIAS_INICIALES: Record<TipoPerfil, Record<ClaseCategoria, string[]>>
   },
 };
 
-export type DatosPerfil = { nombre: string; tipo: TipoPerfil; color: number; icono: string };
+export type DatosPerfil = { nombre: string; tipo: TipoPerfil; color: number; icono: string; foto?: string | null };
+
+/** La foto se guarda achicada (ver lib/foto.ts): unos 15 KB. Más que esto es un error. */
+const MAX_FOTO = 120_000;
 
 function validarPerfil(datos: DatosPerfil) {
   if (datos.tipo !== 'personal' && datos.tipo !== 'negocio') throw new ErrorDeDatos('Elegí el tipo de perfil.');
   if (!Number.isInteger(datos.color) || datos.color < 0 || datos.color > 360) throw new ErrorDeDatos('Elegí un color.');
-  return { nombre: texto(datos.nombre, 'el nombre', true), tipo: datos.tipo, color: datos.color, icono: texto(datos.icono, 'el ícono', true) };
+  const foto = datos.foto || null;
+  if (foto !== null && (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(foto) || foto.length > MAX_FOTO)) {
+    throw new ErrorDeDatos('No se pudo usar esa foto. Probá con otra.');
+  }
+  return {
+    nombre: texto(datos.nombre, 'el nombre', true),
+    tipo: datos.tipo,
+    color: datos.color,
+    icono: texto(datos.icono, 'el ícono', true),
+    foto,
+  };
 }
 
 /** Crea el perfil con sus categorías iniciales. Si es el primero, queda como perfil activo. */
@@ -436,6 +449,8 @@ async function validarProgramado(db: BaseFinanzas, perfilId: string, datos: Dato
 
 const TOPE_GENERADOS = 120;
 
+export const idVencimiento = (programadoId: string, fecha: string) => `v_${programadoId}_${fecha}`;
+
 /**
  * Deja guardados los vencimientos que corresponden a un fijo: los ya vencidos sin resolver
  * y el próximo. Los de más adelante no se guardan (se calculan al proyectar).
@@ -451,7 +466,9 @@ async function completarVencimientos(db: BaseFinanzas, p: Programado, hoy: strin
     if (ultimo && ultimo.fecha >= hoy && ultimo.estado === 'pendiente') break;
     const fecha = ultimo ? siguienteDespues(p.fechaAncla, p.frecuencia, ultimo.fecha) : p.fechaAncla;
     const venc: Vencimiento = {
-      id: crypto.randomUUID(),
+      // Id fijo por fijo y fecha: si dos aparatos generan el mismo vencimiento, es el mismo registro
+      // y la sincronización no lo duplica.
+      id: idVencimiento(p.id, fecha),
       creado: ahora,
       modificado: ahora,
       borrado: null,

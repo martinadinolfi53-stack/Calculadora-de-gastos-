@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App';
+import { arrancarCopia } from './respaldo/automatico';
 import './styles/tokens.css';
 import './styles/app.css';
 
@@ -21,8 +22,12 @@ registerSW({
   },
 });
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// Antes de mostrar la app: si se vuelve de Google, se guarda el permiso para la copia en Drive.
+// Si hay que ir a buscar un permiso nuevo, la página se va a Google y vuelve sola: no se muestra nada.
+if (!arrancarCopia()) {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
