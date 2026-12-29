@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
-import { Boxes, ChartColumn, ChevronRight, DatabaseBackup, Layers, Palette, Plus, ShieldCheck, Tags, Users } from 'lucide-react';
+import { useState } from 'react';
+import { Boxes, ChartColumn, ChevronRight, DatabaseBackup, Layers, Palette, Plus, Tags, Users } from 'lucide-react';
 import { useSheets } from '../components/sheets';
-import { EmptyState, Notice, RowLink, Section, Segmented, TopBar } from '../components/ui';
+import { EmptyState, RowLink, Section, Segmented, TopBar } from '../components/ui';
 import { applyThemePref, getThemePref } from '../lib/theme';
 import type { ThemePref } from '../lib/theme';
-import { iconoDePerfil } from '../components/perfil-visual';
+import { PerfilAvatar } from '../components/PerfilAvatar';
 import { useDatosPerfilActivo, usePerfilActivo, usePerfiles, usePerfilesArchivados } from '../db/consultas';
 import type { Categoria, Perfil } from '../db/tipos';
+import { useCopiaDrive } from '../respaldo/automatico';
 
 export function Mas() {
   const perfil = usePerfilActivo();
+  const copia = useCopiaDrive();
   return (
     <>
       <TopBar title="Más" />
@@ -25,7 +27,7 @@ export function Mas() {
       <p className="hint" style={{ textAlign: 'center', marginTop: 24 }}>
         Calculadora de gastos · versión {__APP_VERSION__}
         <br />
-        Tus datos se guardan solo en este dispositivo.
+        {copia.cuenta ? 'Tus datos se guardan en este dispositivo, con una copia en tu Google Drive.' : 'Tus datos se guardan solo en este dispositivo.'}
       </p>
     </>
   );
@@ -99,12 +101,9 @@ export function Perfiles() {
   const archivados = usePerfilesArchivados() ?? [];
   const activo = usePerfilActivo();
   const fila = (p: Perfil) => {
-    const Icon = iconoDePerfil(p.icono);
     return (
       <button key={p.id} type="button" className="row" onClick={() => open('perfil', p.id)} aria-label={`${p.nombre}. Editar perfil`}>
-        <span className="profile-dot" style={{ background: `hsl(${p.color} 78% 50%)` }} aria-hidden="true">
-          <Icon size={16} />
-        </span>
+        <PerfilAvatar perfil={p} conColor />
         <span className="row-body">
           <span className="row-title">{p.nombre}</span>
           <br />
@@ -240,71 +239,6 @@ export function Categorias() {
           }
         />
       )}
-    </>
-  );
-}
-
-type Persistencia = 'cargando' | 'protegido' | 'no-protegido' | 'no-disponible';
-
-export function Respaldo() {
-  const [estado, setEstado] = useState<Persistencia>('cargando');
-
-  useEffect(() => {
-    if (!navigator.storage?.persisted) {
-      setEstado('no-disponible');
-      return;
-    }
-    navigator.storage.persisted().then((ok) => setEstado(ok ? 'protegido' : 'no-protegido'));
-  }, []);
-
-  const proteger = async () => {
-    const ok = await navigator.storage.persist();
-    setEstado(ok ? 'protegido' : 'no-protegido');
-  };
-
-  return (
-    <>
-      <TopBar title="Respaldo y datos" back="/mas" />
-      <div className="stack">
-        <Notice>
-          Tus datos se guardan solo en este dispositivo, no en internet. Se pueden perder si borrás los datos del
-          navegador o cambiás de celular. Por eso conviene hacer un respaldo seguido.
-        </Notice>
-
-        <Section title="Almacenamiento">
-          <div className="card glass stack">
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-              <span className="row-icon" aria-hidden="true">
-                <ShieldCheck size={18} />
-              </span>
-              <div className="row-body" aria-live="polite">
-                <div className="row-title">
-                  {estado === 'cargando' && 'Revisando…'}
-                  {estado === 'protegido' && 'Protegido'}
-                  {estado === 'no-protegido' && 'Sin protección'}
-                  {estado === 'no-disponible' && 'No disponible en este navegador'}
-                </div>
-                <div className="row-sub">
-                  {estado === 'protegido'
-                    ? 'El navegador no va a borrar tus datos para liberar espacio.'
-                    : 'El navegador podría borrar los datos si le falta espacio. Instalar la app ayuda.'}
-                </div>
-              </div>
-            </div>
-            {estado === 'no-protegido' && (
-              <button type="button" className="btn" onClick={proteger}>
-                Pedir protección
-              </button>
-            )}
-          </div>
-        </Section>
-
-        <Section title="Exportar e importar">
-          <p className="hint" style={{ margin: '0 4px' }}>
-            Guardar un archivo de respaldo y restaurarlo llega en la Fase 6, junto con las validaciones del archivo.
-          </p>
-        </Section>
-      </div>
     </>
   );
 }

@@ -21,6 +21,8 @@ export type Perfil = Registro & {
   /** Tono (0 a 360) del color del perfil: tiñe el fondo de la app. */
   color: number;
   icono: string;
+  /** Foto propia del perfil (JPEG chico como data URL); si no hay, se muestra el ícono. */
+  foto?: string | null;
   moneda: Currency;
   archivado: boolean;
 };

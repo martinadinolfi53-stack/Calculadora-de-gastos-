@@ -9,6 +9,7 @@ import {
   deshacerBorrado,
   editarCuenta,
   editarMovimiento,
+  editarPerfil,
   elegirPerfilActivo,
   registrarMovimiento,
   ultimaCuenta,
@@ -215,5 +216,26 @@ describe('persistencia', () => {
     expect(saldoCuenta((await reabierta.cuentas.get(c))!, movs)).toBe(7_500);
     reabierta.close();
     await db.open();
+  });
+});
+
+describe('foto del perfil', () => {
+  const FOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD';
+  it('se guarda, se cambia y se quita', async () => {
+    const id = await crearPerfil({ nombre: 'KND Burger', tipo: 'negocio', color: 18, icono: 'store', foto: FOTO }, db);
+    expect((await db.perfiles.get(id))?.foto).toBe(FOTO);
+    await editarPerfil(id, { nombre: 'KND Burger', tipo: 'negocio', color: 18, icono: 'store', foto: null }, db);
+    expect((await db.perfiles.get(id))?.foto).toBeNull();
+  });
+
+  it('sin foto queda en null (los perfiles viejos siguen igual)', async () => {
+    const id = await perfil();
+    expect((await db.perfiles.get(id))?.foto).toBeNull();
+  });
+
+  it('rechaza algo que no es una foto achicada', async () => {
+    await expect(crearPerfil({ nombre: 'X', tipo: 'personal', color: 222, icono: 'user', foto: 'javascript:alert(1)' }, db)).rejects.toThrow(ErrorDeDatos);
+    const grande = 'data:image/jpeg;base64,' + 'A'.repeat(200_000);
+    await expect(crearPerfil({ nombre: 'X', tipo: 'personal', color: 222, icono: 'user', foto: grande }, db)).rejects.toThrow('foto');
   });
 });

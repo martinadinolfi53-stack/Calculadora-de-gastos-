@@ -4,7 +4,9 @@ import { Users, Wallet } from 'lucide-react';
 import { Sheet, useSheets } from '../components/sheets';
 import { useToast } from '../components/toast';
 import { AmountField, EmptyState, Field, Notice, Segmented } from '../components/ui';
-import { COLORES, HUE_POR_DEFECTO, ICONOS, iconoDePerfil } from '../components/perfil-visual';
+import { COLORES, HUE_POR_DEFECTO, ICONOS } from '../components/perfil-visual';
+import { PerfilAvatar } from '../components/PerfilAvatar';
+import { achicarFoto } from '../lib/foto';
 import {
   paraElegir,
   useCategoria,
@@ -1049,9 +1051,21 @@ function PerfilCampos({ perfil, primero }: { perfil?: Perfil; primero: boolean }
   const [tipo, setTipo] = useState<'personal' | 'negocio'>(perfil?.tipo ?? (primero ? 'personal' : 'negocio'));
   const [hue, setHue] = useState(perfil?.color ?? HUE_POR_DEFECTO);
   const [icono, setIcono] = useState(perfil?.icono ?? (primero ? 'user' : 'store'));
+  const [foto, setFoto] = useState<string | null>(perfil?.foto ?? null);
+  const [errorFoto, setErrorFoto] = useState('');
+
+  const elegirFoto = async (archivo: File | undefined) => {
+    if (!archivo) return;
+    setErrorFoto('');
+    try {
+      setFoto(await achicarFoto(archivo));
+    } catch (e) {
+      setErrorFoto((e as Error).message);
+    }
+  };
 
   const onSave = async () => {
-    const datos = { nombre, tipo, color: hue, icono };
+    const datos = { nombre, tipo, color: hue, icono, foto };
     if (perfil) {
       await editarPerfil(perfil.id, datos);
       closeSaved();
@@ -1158,6 +1172,34 @@ function PerfilCampos({ perfil, primero }: { perfil?: Perfil; primero: boolean }
           ))}
         </div>
       </div>
+      <div className="field">
+        <span>Foto</span>
+        <div className="foto-perfil">
+          <PerfilAvatar perfil={{ icono, color: hue, foto }} conColor size={56} />
+          <label className="btn">
+            {foto ? 'Cambiar foto' : 'Elegir foto'}
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => {
+                elegirFoto(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {foto && (
+            <button type="button" className="btn" onClick={() => setFoto(null)}>
+              Quitar foto
+            </button>
+          )}
+        </div>
+        {errorFoto ? (
+          <p className="hint" role="alert">{errorFoto}</p>
+        ) : (
+          <p className="hint">Opcional. Si no ponés foto, se muestra el ícono.</p>
+        )}
+      </div>
     </FormSheet>
   );
 }
@@ -1190,7 +1232,6 @@ export function SelectorPerfil() {
         <div className="stack">
           <div className="list glass" role="group" aria-label="Elegí el perfil">
             {perfiles.map((p) => {
-              const Icon = iconoDePerfil(p.icono);
               const esActivo = p.id === activo?.id;
               return (
                 <button
@@ -1200,9 +1241,7 @@ export function SelectorPerfil() {
                   aria-current={esActivo || undefined}
                   onClick={() => elegir(p.id)}
                 >
-                  <span className="profile-dot" style={{ background: `hsl(${p.color} 78% 50%)` }} aria-hidden="true">
-                    <Icon size={16} />
-                  </span>
+                  <PerfilAvatar perfil={p} conColor />
                   <span className="row-body">
                     <span className="row-title">{p.nombre}</span>
                     <br />
