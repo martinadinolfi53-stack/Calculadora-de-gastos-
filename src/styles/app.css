@@ -1209,3 +1209,48 @@ details.more summary::-webkit-details-marker {
   display: inline-flex;
   gap: var(--space-2);
 }
+
+/* Pantalla de bienvenida: entrar con Google o usar sin cuenta. */
+.bienvenida {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--space-4);
+}
+
+.bienvenida-caja {
+  width: min(420px, 100%);
+  padding: var(--space-6) var(--space-4);
+  border-radius: var(--r-card);
+  text-align: center;
+  justify-items: center;
+}
+
+.bienvenida-caja h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.bienvenida-logo {
+  border-radius: 18px;
+  margin: 0 auto;
+}
+
+.bienvenida-nota {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  text-align: start;
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+
+.bienvenida-nota svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.cuenta-foto-grande {
+  width: 48px;
+  height: 48px;
+}

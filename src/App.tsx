@@ -29,6 +29,9 @@ import { ToastProvider } from './components/toast';
 import { HUE_POR_DEFECTO } from './components/perfil-visual';
 import { usePerfilActivo } from './db/consultas';
 import { asegurarVencimientos } from './db/servicios';
+import { Bienvenida, bienvenidaPendiente } from './screens/Bienvenida';
+import { Cuenta } from './screens/Cuenta';
+import { useCopiaDrive } from './respaldo/automatico';
 
 const SCREENS: Record<string, () => JSX.Element> = {
   '/': Inicio,
@@ -36,6 +39,7 @@ const SCREENS: Record<string, () => JSX.Element> = {
   '/fijos': Fijos,
   '/cuentas': Cuentas,
   '/mas': Mas,
+  '/mas/cuenta': Cuenta,
   '/mas/estadisticas': Estadisticas,
   '/mas/consolidado': Consolidado,
   '/mas/perfiles': Perfiles,
@@ -167,6 +171,9 @@ function Shell() {
 }
 
 export default function App() {
+  // useCopiaDrive hace que, al iniciar o cerrar sesión, se vuelva a decidir si va la bienvenida.
+  useCopiaDrive();
+  if (bienvenidaPendiente()) return <Bienvenida />;
   return (
     <SheetProvider>
       <ToastProvider>
