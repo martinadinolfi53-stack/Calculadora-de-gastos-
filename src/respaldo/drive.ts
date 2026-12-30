@@ -34,7 +34,8 @@ export function permisoVigente(): Permiso | null {
 
 /** Para después de volver de Google: qué estaba haciendo la persona. */
 /** «silencioso»: se pide un permiso nuevo sin mostrar nada; si Google necesita preguntar, vuelve con error. */
-export type Pendiente = 'conectar' | 'respaldar' | 'restaurar' | 'silencioso';
+/** «desbloquear»: la persona se olvidó el código de la app y entra con su cuenta de Google. */
+export type Pendiente = 'conectar' | 'respaldar' | 'restaurar' | 'silencioso' | 'desbloquear';
 
 /**
  * Va a Google a pedir permiso. La página se recarga al volver; ahí `terminarConexion` guarda el permiso.
@@ -53,6 +54,8 @@ export function irAGoogle(pendiente: Pendiente, pista?: string): void {
   });
   if (pista) params.set('login_hint', pista);
   if (pendiente === 'silencioso') params.set('prompt', 'none');
+  // Para desbloquear, Google muestra siempre la elección de cuenta: no entra solo sin que la persona toque.
+  if (pendiente === 'desbloquear') params.set('prompt', 'select_account');
   location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
 }
 

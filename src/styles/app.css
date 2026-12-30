@@ -1323,3 +1323,153 @@ details.avanzadas summary {
   width: 48px;
   height: 48px;
 }
+
+/* ---------- Bloqueo con código o Face ID ---------- */
+
+.bloqueo {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-3);
+  padding: calc(env(safe-area-inset-top) + var(--space-5)) var(--space-4) calc(env(safe-area-inset-bottom) + var(--space-5));
+  overflow-y: auto;
+  /* Tapa del todo a la app que queda debajo. */
+  background: var(--bg);
+}
+
+.bloqueo-icono {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.teclado {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  width: min(100%, 320px);
+  text-align: center;
+}
+
+.teclado h1 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+}
+
+.teclado-texto {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.teclado-mensaje {
+  gap: var(--space-4);
+}
+
+.teclado-error {
+  min-height: 1.3em;
+  margin: 0;
+  color: var(--danger);
+  font-size: 15px;
+}
+
+.puntos {
+  display: flex;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.puntos span {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--text-2);
+  border-radius: var(--r-pill);
+  transition: background var(--t-fast) var(--ease);
+}
+
+.puntos span.lleno {
+  background: var(--text-1);
+  border-color: var(--text-1);
+}
+
+.puntos.sacudir {
+  animation: sacudir 360ms var(--ease);
+}
+
+@keyframes sacudir {
+  20%,
+  60% {
+    transform: translateX(-10px);
+  }
+  40%,
+  80% {
+    transform: translateX(10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .puntos.sacudir {
+    animation: none;
+  }
+}
+
+.teclas {
+  display: grid;
+  grid-template-columns: repeat(3, 76px);
+  gap: var(--space-4) var(--space-5);
+  margin-top: var(--space-2);
+}
+
+.tecla {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: var(--r-pill);
+  font-size: 30px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+
+.tecla:active {
+  transform: scale(0.94);
+  background: var(--glass-press);
+}
+
+.tecla:disabled {
+  opacity: 0.4;
+}
+
+.tecla-sin-fondo {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tecla-lugar {
+  display: grid;
+  place-items: center;
+}
+
+.teclado-pie {
+  margin-top: var(--space-2);
+}
+
+.btn-link {
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
