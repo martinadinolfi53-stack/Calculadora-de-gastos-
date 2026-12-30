@@ -159,6 +159,29 @@ export function conectar() {
   drive.irAGoogle('conectar', estado.cuenta?.email);
 }
 
+// ---- Pantalla de bienvenida ----
+// Se muestra al abrir la app mientras no haya sesión con Google y la persona no haya elegido «Usar sin cuenta».
+const CLAVE_BIENVENIDA = 'calc.bienvenida';
+
+export function bienvenidaPendiente(): boolean {
+  if (!drive.configurado() || estado.cuenta) return false;
+  try {
+    return localStorage.getItem(CLAVE_BIENVENIDA) !== 'vista';
+  } catch {
+    return false;
+  }
+}
+
+/** «Usar sin cuenta»: no se vuelve a mostrar la bienvenida. Se puede iniciar sesión después desde Más › Cuenta. */
+export function usarSinCuenta() {
+  try {
+    localStorage.setItem(CLAVE_BIENVENIDA, 'vista');
+  } catch {
+    // sin espacio: se vuelve a mostrar la próxima vez, no pasa nada
+  }
+  cambiar({ error: null });
+}
+
 /** Pide un permiso nuevo (la persona tocó «Seguir guardando»). */
 export function renovarPermiso() {
   drive.irAGoogle('respaldar', estado.cuenta?.email);
