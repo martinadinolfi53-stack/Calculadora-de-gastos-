@@ -200,7 +200,7 @@ export async function restaurarDesdeDrive(): Promise<void> {
         sumados === null
           ? 'Todavía no hay ninguna copia en tu Drive.'
           : sumados === 0
-            ? 'Este celular ya tenía todo lo de la copia.'
+            ? 'Este dispositivo ya tenía todo lo de la copia.'
             : `Listo: se sumaron ${sumados} datos de la copia.`,
     });
   } catch (e) {
