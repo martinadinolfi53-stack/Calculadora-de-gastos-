@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChartColumn, ChevronRight, DatabaseBackup, HandCoins, Layers, Palette, Plus, Tags, Users } from 'lucide-react';
+import { ChartColumn, ChevronRight, CircleUserRound, DatabaseBackup, HandCoins, Layers, Palette, Plus, Tags, Users } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, RowLink, Section, Segmented, TopBar } from '../components/ui';
 import { applyThemePref, getThemePref } from '../lib/theme';
@@ -15,6 +15,12 @@ export function Mas() {
     <>
       <TopBar title="Más" />
       <nav className="list glass" aria-label="Más opciones">
+        <RowLink
+          icon={CircleUserRound}
+          title={copia.cuenta ? copia.cuenta.nombre || copia.cuenta.email : 'Cuenta'}
+          subtitle={copia.cuenta ? copia.cuenta.email : copia.configurado ? 'Iniciar sesión con Google' : undefined}
+          to="/mas/cuenta"
+        />
         <RowLink icon={HandCoins} title="Pendientes de pago" to="/pendientes" />
         <RowLink icon={ChartColumn} title="Estadísticas" to="/mas/estadisticas" />
         <RowLink icon={Layers} title="Resumen consolidado" to="/mas/consolidado" />
