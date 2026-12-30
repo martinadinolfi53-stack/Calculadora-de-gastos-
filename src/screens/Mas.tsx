@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChartColumn, ChevronRight, CircleUserRound, DatabaseBackup, HandCoins, Layers, Palette, Plus, Tags, Users } from 'lucide-react';
+import { ChartColumn, ChevronRight, CircleUserRound, DatabaseBackup, HandCoins, Layers, Lock, Palette, Plus, Tags, Users } from 'lucide-react';
 import { useSheets } from '../components/sheets';
 import { EmptyState, RowLink, Section, Segmented, TopBar } from '../components/ui';
 import { applyThemePref, getThemePref } from '../lib/theme';
@@ -8,9 +8,11 @@ import { PerfilAvatar } from '../components/PerfilAvatar';
 import { useDatosPerfilActivo, usePerfilActivo, usePerfiles, usePerfilesArchivados } from '../db/consultas';
 import type { Categoria, Perfil } from '../db/tipos';
 import { useCopiaDrive } from '../respaldo/automatico';
+import { useBloqueo } from '../bloqueo/estado';
 
 export function Mas() {
   const copia = useCopiaDrive();
+  const bloqueo = useBloqueo();
   return (
     <>
       <TopBar title="Más" />
@@ -27,6 +29,7 @@ export function Mas() {
         <RowLink icon={Users} title="Perfiles" to="/mas/perfiles" />
         <RowLink icon={Tags} title="Categorías" to="/mas/categorias" />
         <RowLink icon={DatabaseBackup} title="Respaldo y datos" to="/mas/respaldo" />
+        <RowLink icon={Lock} title="Bloqueo con Face ID o código" subtitle={bloqueo.ajustes ? 'activado' : 'apagado'} to="/mas/bloqueo" />
         <RowLink icon={Palette} title="Apariencia" to="/mas/apariencia" />
       </nav>
       <p className="hint" style={{ textAlign: 'center', marginTop: 24 }}>

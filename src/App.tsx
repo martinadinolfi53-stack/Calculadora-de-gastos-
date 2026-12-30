@@ -31,6 +31,7 @@ import { usePerfilActivo } from './db/consultas';
 import { asegurarVencimientos } from './db/servicios';
 import { Bienvenida, bienvenidaPendiente } from './screens/Bienvenida';
 import { Cuenta } from './screens/Cuenta';
+import { AjustesBloqueo } from './bloqueo/AjustesBloqueo';
 import { useCopiaDrive } from './respaldo/automatico';
 
 const SCREENS: Record<string, () => JSX.Element> = {
@@ -40,6 +41,7 @@ const SCREENS: Record<string, () => JSX.Element> = {
   '/cuentas': Cuentas,
   '/mas': Mas,
   '/mas/cuenta': Cuenta,
+  '/mas/bloqueo': AjustesBloqueo,
   '/mas/estadisticas': Estadisticas,
   '/mas/consolidado': Consolidado,
   '/mas/perfiles': Perfiles,

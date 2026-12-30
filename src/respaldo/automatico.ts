@@ -155,6 +155,26 @@ async function seguir(vuelta: Vuelta) {
   }
 }
 
+/** Para el bloqueo: «Olvidé el código» va a Google con la cuenta conectada. */
+export function verificarConGoogle() {
+  drive.irAGoogle('desbloquear', estado.cuenta?.email);
+}
+
+let verificacion: Promise<boolean> | null = null;
+
+/** Si se volvió de Google para desbloquear: si la cuenta elegida es la conectada. null si no se volvió de eso. */
+export const resultadoVerificacion = () => verificacion;
+
+async function verificarCuenta(vuelta: Vuelta): Promise<boolean> {
+  if (vuelta.error || !estado.cuenta?.email) return false;
+  try {
+    const cuenta = await drive.quienSoy();
+    return cuenta.email.toLowerCase() === estado.cuenta.email.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export function conectar() {
   drive.irAGoogle('conectar', estado.cuenta?.email);
 }
@@ -225,7 +245,9 @@ export const cerrarAviso = () => cambiar({ aviso: null, error: null });
 export function arrancarCopia(): boolean {
   if (!drive.configurado()) return false;
   const vuelta = drive.terminarConexion();
-  if (vuelta) {
+  if (vuelta?.pendiente === 'desbloquear') {
+    verificacion = verificarCuenta(vuelta);
+  } else if (vuelta) {
     seguir(vuelta);
   } else if (COPIA_AUTOMATICA && conectado() && estado.pendiente && !drive.permisoVigente() && navigator.onLine) {
     // Quedaron cambios sin copiar y el permiso venció: se pide otro sin preguntar, una sola vez por sesión.
